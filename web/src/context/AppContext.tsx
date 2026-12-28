@@ -43,22 +43,26 @@ interface AppContextValue {
   regenerateInviteCode: (spaceId: string) => void;
 
   notes: Note[];
+  allNotes: Note[];
   addNote: (note: Omit<Note, 'id' | 'createdAt' | 'updatedAt' | 'authorId' | 'authorName'>) => Note;
   updateNote: (id: string, patch: Partial<Note>) => void;
   deleteNote: (id: string) => void;
 
   reminders: Reminder[];
+  allReminders: Reminder[];
   addReminder: (rem: Omit<Reminder, 'id' | 'createdAt' | 'authorId'>) => void;
   updateReminder: (id: string, patch: Partial<Reminder>) => void;
   toggleReminder: (id: string) => void;
   deleteReminder: (id: string) => void;
 
   memos: Memo[];
+  allMemos: Memo[];
   addMemo: (text: string, imageUrl?: string, replyToId?: string) => void;
   toggleMemoReaction: (memoId: string, emoji: string) => void;
   deleteMemo: (id: string) => void;
 
   photos: GalleryPhoto[];
+  allPhotos: GalleryPhoto[];
   addPhoto: (photo: Omit<GalleryPhoto, 'id' | 'createdAt' | 'authorId' | 'authorName'>) => void;
   updatePhoto: (id: string, patch: Partial<GalleryPhoto>) => void;
   deletePhoto: (id: string) => void;
@@ -654,19 +658,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         leaveSpace,
         regenerateInviteCode,
         notes,
+        allNotes: data.notes,
         addNote,
         updateNote,
         deleteNote,
         reminders,
+        allReminders: data.reminders,
         addReminder,
         updateReminder,
         toggleReminder,
         deleteReminder,
         memos,
+        allMemos: data.memos,
         addMemo,
         toggleMemoReaction,
         deleteMemo,
         photos,
+        allPhotos: data.photos,
         addPhoto,
         updatePhoto,
         deletePhoto,

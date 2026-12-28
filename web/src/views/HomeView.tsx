@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -13,7 +13,30 @@ import { useApp } from '../context/AppContext';
 import { NavTab } from '../types';
 
 export const HomeView: React.FC<{ onNavigate: (tab: NavTab) => void }> = ({ onNavigate }) => {
-  const { displayName, activeSpace, notes, reminders, memos, photos, toggleReminder } = useApp();
+  const {
+    displayName,
+    spaces,
+    activeSpace,
+    notes,
+    allNotes,
+    reminders,
+    allReminders,
+    memos,
+    allMemos,
+    photos,
+    allPhotos,
+    toggleReminder,
+  } = useApp();
+
+  const [scope, setScope] = useState<'all' | 'current'>('all');
+
+  const spaceLabel = (spaceId: string | null) =>
+    spaceId === null ? 'Personal' : spaces.find((s) => s.id === spaceId)?.name ?? 'Shared';
+
+  const visibleNotes = scope === 'all' ? allNotes : notes;
+  const visibleReminders = scope === 'all' ? allReminders : reminders;
+  const visibleMemos = scope === 'all' ? allMemos : memos;
+  const visiblePhotos = scope === 'all' ? allPhotos : photos;
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
@@ -24,17 +47,17 @@ export const HomeView: React.FC<{ onNavigate: (tab: NavTab) => void }> = ({ onNa
   });
 
   const today = new Date().toISOString().slice(0, 10);
-  const openReminders = reminders.filter((r) => !r.completed);
+  const openReminders = visibleReminders.filter((r) => !r.completed);
   const dueOrOverdue = openReminders.filter((r) => r.dueDate && r.dueDate <= today);
   const upNext = [...openReminders]
     .sort((a, b) => (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999'))
     .slice(0, 4);
 
-  const recentNotes = [...notes]
+  const recentNotes = [...visibleNotes]
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 3);
 
-  const latestMemo = memos[memos.length - 1];
+  const latestMemo = visibleMemos[visibleMemos.length - 1];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
@@ -48,7 +71,13 @@ export const HomeView: React.FC<{ onNavigate: (tab: NavTab) => void }> = ({ onNa
             {greeting}, {displayName}.
           </h1>
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button className={`pill ${scope === 'all' ? 'active' : ''}`} onClick={() => setScope('all')}>
+            All Spaces
+          </button>
+          <button className={`pill ${scope === 'current' ? 'active' : ''}`} onClick={() => setScope('current')}>
+            {activeSpace ? activeSpace.name : 'Personal Only'}
+          </button>
           <button className="btn btn-sm" onClick={() => onNavigate('notes')}>
             + New Note
           </button>
@@ -92,7 +121,7 @@ export const HomeView: React.FC<{ onNavigate: (tab: NavTab) => void }> = ({ onNa
             <FileText size={16} color="var(--primary)" />
           </div>
           <div style={{ fontSize: 26, fontWeight: 600, marginTop: 6, fontFamily: 'var(--font-serif)' }}>
-            {notes.length}
+            {visibleNotes.length}
           </div>
         </button>
 
@@ -112,7 +141,7 @@ export const HomeView: React.FC<{ onNavigate: (tab: NavTab) => void }> = ({ onNa
             <MessageCircle size={16} color="var(--amber)" />
           </div>
           <div style={{ fontSize: 26, fontWeight: 600, marginTop: 6, fontFamily: 'var(--font-serif)' }}>
-            {memos.length}
+            {visibleMemos.length}
           </div>
         </button>
 
@@ -122,7 +151,7 @@ export const HomeView: React.FC<{ onNavigate: (tab: NavTab) => void }> = ({ onNa
             <ImageIcon size={16} color="var(--slate)" />
           </div>
           <div style={{ fontSize: 26, fontWeight: 600, marginTop: 6, fontFamily: 'var(--font-serif)' }}>
-            {photos.length}
+            {visiblePhotos.length}
           </div>
         </button>
       </div>
@@ -164,10 +193,13 @@ export const HomeView: React.FC<{ onNavigate: (tab: NavTab) => void }> = ({ onNa
                   </button>
                   <div style={{ flex: 1 }}>
                     <div style={{ fontSize: 14, fontWeight: 500 }}>{r.title}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-                      {r.dueDate ? r.dueDate : 'No due date'}
-                      {r.dueTime ? ` · ${r.dueTime}` : ''}
-                      {r.assignedToName ? ` · For ${r.assignedToName}` : ''}
+                    <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      {scope === 'all' && <span className="space-badge">{spaceLabel(r.spaceId)}</span>}
+                      <span>
+                        {r.dueDate ? r.dueDate : 'No due date'}
+                        {r.dueTime ? ` · ${r.dueTime}` : ''}
+                        {r.assignedToName ? ` · For ${r.assignedToName}` : ''}
+                      </span>
                     </div>
                   </div>
                 </div>
