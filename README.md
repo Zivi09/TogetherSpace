@@ -1,33 +1,59 @@
-# TogetherSpace — Multi-Space Notes, Memos, Reminders & Gallery
+# TogetherSpace
 
-A cross-platform (iOS, Android & Web) **offline-first** collaborative app where you have your own **Personal Space** (works immediately without login) and can create or join **Shared Spaces** (Family, Friends, Work/Office, Couple, etc.) backed by **Supabase** real-time sync.
+**Offline-first personal and shared spaces for notes, reminders, quick memos, memories, and lists.**
 
-## Features
+TogetherSpace combines the calm simplicity of a personal notebook with a multi-space collaboration model. Every user starts immediately in a private **Personal Space**—no login required—and can create or join **Shared Spaces** (`Couple`, `Family`, `Friends`, `Work`, `Other`) using 6-digit invite codes.
 
-- **Offline-First & No Forced Login**: Start immediately in Personal Mode. Notes, reminders, memos, shopping items, wishlists, and photos save locally and sync automatically to Supabase when signed in and online.
-- **Multi-Space Collaboration (Teams-style)**: Switch effortlessly between your **Personal Space** and multiple **Shared Spaces** (`Family`, `Friends`, `Work`, `Couple`, `Other`) using 6-digit invite codes.
-- **Thumb-Reachable Safari-Style Navigation**: Bottom dock with navigation tabs, active space switcher, universal search sheet, and quick-add controls within easy thumb reach.
-- **Notes**: Long-form notes with pinning, categories, emoji tags, and search.
-- **Reminders & Tasks**: To-dos with priority levels, due dates/times, and local offline reminder notifications via `expo-notifications`.
-- **Quick Memos**: Real-time chat-style memo stream with emoji reactions.
-- **Memories Gallery**: Photo sharing with image compression, categories, full-screen detail viewer, and favorites.
-- **Shopping & Wishlist**: Accessible from Space Tools / More with quantity tracking and product link auto-fill.
+---
 
-## Tech Stack
+## Platforms
 
-- **Frontend**: React Native (Expo SDK 54), TypeScript, React Navigation, Zustand
-- **Backend**: Supabase (Auth, PostgreSQL + RLS, Storage, Realtime)
-- **Offline Persistence**: AsyncStorage cache + offline mutation queue + local notification scheduling
+| Platform | Location | Stack |
+| --- | --- | --- |
+| **Mobile (iOS & Android)** | Root (`/src`) | React Native, Expo SDK 54, TypeScript, Zustand |
+| **Web (Tablet, Laptop, Desktop)** | [`web/`](web/README.md) | React 19, TypeScript, Vite, React Joyride |
+| **Backend** | [`supabase_schema.sql`](supabase_schema.sql) | Supabase (Auth, PostgreSQL + RLS, Storage, Realtime) |
 
-## Setup
+---
 
-1. Install dependencies:
-   ```bash
-   npm install
-   ```
-2. Configure `.env` from `.env.example` with your Supabase project URL and anon key.
-3. Run `supabase_schema.sql` in your Supabase SQL Editor.
-4. Start the app:
-   ```bash
-   npx expo start
-   ```
+## Core Features
+
+- **Zero-Friction Guest Mode & Cloud Sync**: Works offline-first on device (`AsyncStorage` on mobile, `localStorage` on web) and syncs to Supabase when signed in.
+- **Multi-Space Collaboration**: Switch between **Personal Space** and **Shared Spaces** via 6-digit invite codes, with owner controls and member assignment.
+- **Home Overview**: Greeting, space summary counts, overdue/due-today alerts, **Up Next** reminders, recent notes, and latest memo.
+- **Notes & Interactive Checklists**: Pinned/All sections, search, category filters, Edit/Read preview mode, and embedded checklists.
+- **Reminders & Tasks**: Priority levels (`Low`, `Medium`, `High`), recurring schedules (`daily`, `weekly`, `monthly`), due dates/times, and member assignment.
+- **Quick Memos**: Short-form stream (up to 300 chars) with photo attachments, quoted replies, and emoji reactions.
+- **Memories Gallery**: Categorized photo grid, favorites, captions, and detail viewer.
+- **Shopping & Wishlist**: Quantity/unit tracking, in-cart toggles, and wishlist items with price, URL, and purchased status.
+
+---
+
+## Getting Started
+
+### Mobile App (Expo)
+
+```bash
+npm install
+cp .env.example .env   # Add your Supabase URL and anon key
+npx expo start
+```
+
+### Web App (`web/`)
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+See [web/README.md](web/README.md) for web-specific environment variables and build instructions.
+
+---
+
+## Documentation
+
+- [Product Requirements Document (PRD)](docs/PRD.md)
+- [System Architecture & Data Specification](docs/ARCHITECTURE.md)
+- [Backend Setup Guide](docs/BACKEND.md)
+- [Web App README](web/README.md)
