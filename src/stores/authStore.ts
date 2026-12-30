@@ -2,7 +2,9 @@ import { AppState } from 'react-native';
 import { create } from 'zustand';
 import { supabase } from '../lib/supabase';
 import { readJson, writeJson } from '../lib/storage';
-import { adoptGuestPersonalData, flushSyncQueue, getPendingCount, subscribePendingSync } from '../lib/syncQueue';
+import { adoptGuestPersonalData, flushSyncQueue, getPendingCount, subscribePendingSync, uploadFileToSupabase } from '../lib/syncQueue';
+import { persistOfflineImage } from '../lib/mediaStorage';
+import { registerForPushNotificationsAsync } from '../lib/notifications';
 import type { Space, SpaceType, User } from '../types';
 
 const AUTH_CACHE_KEY = '@ts_auth_cache_v1';
@@ -28,9 +30,12 @@ interface AuthState {
   refreshAuth: () => Promise<void>;
   logout: () => Promise<void>;
   updateProfile: (name: string) => Promise<void>;
+  updateAvatar: (file: { uri: string; type?: string; name?: string }) => Promise<void>;
   createSpace: (name: string, type: SpaceType) => Promise<Space>;
   joinSpaceByCode: (code: string) => Promise<Space>;
   leaveSpace: (spaceId: string) => Promise<void>;
+  regenerateInviteCode: (spaceId: string) => Promise<string>;
+  removeMember: (spaceId: string, memberUserId: string) => Promise<void>;
   syncNow: () => Promise<{ synced: number; remaining: number }>;
 }
 
@@ -232,6 +237,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         mySpaces,
         activeSpaceId,
       });
+
+      // Register push token in dev/prod builds (no-op in Expo Go)
+      registerForPushNotificationsAsync().then((token) => {
+        if (token) {
+          supabase.from('users').update({ expo_push_token: token }).eq('id', u.id).then(() => {});
+        }
+      });
     } catch (e) {
       console.warn('loadAuth offline fallback:', e);
       if (!get().isLoaded) {
@@ -291,6 +303,33 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         activeSpaceId: get().activeSpaceId,
       });
       await supabase.from('users').update({ name: trimmed }).eq('id', current.id);
+    }
+  },
+
+  updateAvatar: async (file) => {
+    const current = get().user;
+    if (!current) return;
+    const localUri = await persistOfflineImage(file.uri, 'avatars');
+    const updatedLocal = { ...current, avatar: localUri, updated: new Date().toISOString() };
+    set({ user: updatedLocal });
+
+    try {
+      const publicUrl = await uploadFileToSupabase(current.id, {
+        uri: localUri,
+        type: file.type || 'image/jpeg',
+        name: file.name || 'avatar.jpg',
+        bucket: 'avatars' as any,
+      });
+      await supabase.from('users').update({ avatar_url: publicUrl }).eq('id', current.id);
+      const syncedUser = { ...updatedLocal, avatar: publicUrl };
+      set({ user: syncedUser });
+      await writeJson<CachedAuth>(AUTH_CACHE_KEY, {
+        user: syncedUser,
+        mySpaces: get().mySpaces,
+        activeSpaceId: get().activeSpaceId,
+      });
+    } catch (err) {
+      console.warn('Avatar upload deferred:', err);
     }
   },
 
@@ -368,6 +407,62 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       inviteCode: nextSpace?.inviteCode ?? null,
     });
     await supabase.from('users').update({ space_id: nextActive }).eq('id', user.id);
+  },
+
+  regenerateInviteCode: async (spaceId: string) => {
+    const { data: newCode, error } = await supabase.rpc('regenerate_space_invite_code', {
+      target_space_id: spaceId,
+    });
+    if (error || !newCode) {
+      throw new Error(error?.message || 'Failed to regenerate invite code');
+    }
+
+    const updatedSpaces = get().mySpaces.map((s) =>
+      s.id === spaceId ? { ...s, inviteCode: newCode } : s
+    );
+    const updatedActive =
+      get().space?.id === spaceId ? { ...get().space!, inviteCode: newCode } : get().space;
+
+    set({
+      mySpaces: updatedSpaces,
+      space: updatedActive,
+      inviteCode: get().activeSpaceId === spaceId ? newCode : get().inviteCode,
+    });
+    await writeJson<CachedAuth>(AUTH_CACHE_KEY, {
+      user: get().user,
+      mySpaces: updatedSpaces,
+      activeSpaceId: get().activeSpaceId,
+    });
+    return newCode as string;
+  },
+
+  removeMember: async (spaceId: string, memberUserId: string) => {
+    const { error } = await supabase
+      .from('space_members')
+      .delete()
+      .eq('space_id', spaceId)
+      .eq('user_id', memberUserId);
+    if (error) throw error;
+
+    const updatedSpaces = get().mySpaces.map((s) =>
+      s.id === spaceId
+        ? { ...s, members: (s.members || []).filter((m) => m.id !== memberUserId) }
+        : s
+    );
+    const updatedActive =
+      get().space?.id === spaceId
+        ? {
+            ...get().space!,
+            members: (get().space!.members || []).filter((m) => m.id !== memberUserId),
+          }
+        : get().space;
+
+    set({ mySpaces: updatedSpaces, space: updatedActive });
+    await writeJson<CachedAuth>(AUTH_CACHE_KEY, {
+      user: get().user,
+      mySpaces: updatedSpaces,
+      activeSpaceId: get().activeSpaceId,
+    });
   },
 
   syncNow: async () => {

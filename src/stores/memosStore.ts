@@ -1,15 +1,22 @@
 import { create } from 'zustand';
 import { supabase } from '../lib/supabase';
 import { cacheKey, generateUUID, LOCAL_GUEST_ID, readJson, writeJson } from '../lib/storage';
-import { enqueueSync, flushSyncQueue, getSyncQueue } from '../lib/syncQueue';
+import { persistOfflineImage } from '../lib/mediaStorage';
+import { enqueueSync, flushSyncQueue, getSyncQueue, uploadFileToSupabase } from '../lib/syncQueue';
 import type { Memo } from '../types';
+
+interface FileInput {
+  uri: string;
+  type?: string;
+  name?: string;
+}
 
 interface MemosState {
   memos: Memo[];
   loading: boolean;
   error: string | null;
   fetchMemos: (spaceId: string | null) => Promise<void>;
-  addMemo: (data: Partial<Memo>) => Promise<Memo | null>;
+  addMemo: (data: Partial<Memo>, file?: FileInput) => Promise<Memo | null>;
   deleteMemo: (id: string) => Promise<void>;
   toggleReaction: (id: string, userId: string, emoji: string) => Promise<void>;
   subscribe: (spaceId: string | null, onUpdate?: (memo: Memo) => void) => () => void;
@@ -24,7 +31,9 @@ function mapDbMemo(m: any): Memo {
   return {
     id: m.id,
     spaceId: m.space_id ?? null,
-    content: m.content,
+    content: m.content || '',
+    imageUrl: m.image_url || undefined,
+    replyToId: m.reply_to_id ?? null,
     authorId: m.author_id,
     reactions: normalizeReactions(m.reactions),
     created: m.created_at,
@@ -46,7 +55,9 @@ function toDbMemo(m: Memo) {
     id: m.id,
     space_id: m.spaceId || null,
     author_id: m.authorId,
-    content: m.content,
+    content: m.content || '',
+    image_url: m.imageUrl || null,
+    reply_to_id: m.replyToId || null,
     reactions: m.reactions || {},
   };
 }
@@ -117,7 +128,7 @@ export const useMemosStore = create<MemosState>((set, get) => ({
     }
   },
 
-  addMemo: async (data) => {
+  addMemo: async (data, file) => {
     const now = new Date().toISOString();
     const {
       data: { session },
@@ -125,10 +136,14 @@ export const useMemosStore = create<MemosState>((set, get) => ({
     const authorId = session?.user?.id || data.authorId || LOCAL_GUEST_ID;
     const spaceId = data.spaceId || null;
 
+    const persistentUri = file ? await persistOfflineImage(file.uri, 'memos') : data.imageUrl;
+
     const localMemo: Memo = {
       id: generateUUID(),
       spaceId,
       content: data.content?.trim() || '',
+      imageUrl: persistentUri,
+      replyToId: data.replyToId || null,
       authorId,
       reactions: {},
       created: now,
@@ -144,7 +159,15 @@ export const useMemosStore = create<MemosState>((set, get) => ({
     }
 
     const row = toDbMemo(localMemo);
+    const localFile = file ? { ...file, uri: persistentUri || file.uri } : undefined;
     try {
+      if (localFile) {
+        row.image_url = await uploadFileToSupabase(session.user.id, {
+          ...localFile,
+          bucket: 'memos',
+        });
+      }
+
       const { data: created, error } = await supabase
         .from('memos')
         .upsert(row, { onConflict: 'id' })
@@ -165,6 +188,7 @@ export const useMemosStore = create<MemosState>((set, get) => ({
         action: 'upsert',
         spaceId,
         payload: row,
+        localFile: localFile ? { ...localFile, bucket: 'memos' } : undefined,
         queuedAt: now,
       });
       return localMemo;

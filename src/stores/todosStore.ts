@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase';
 import { cacheKey, generateUUID, LOCAL_GUEST_ID, readJson, writeJson } from '../lib/storage';
 import { enqueueSync, flushSyncQueue, getSyncQueue } from '../lib/syncQueue';
 import { cancelTodoReminder, scheduleTodoReminder } from '../lib/notifications';
-import type { Todo } from '../types';
+import type { RecurrenceType, Todo } from '../types';
 
 interface TodosState {
   todos: Todo[];
@@ -16,6 +16,22 @@ interface TodosState {
   subscribe: (spaceId: string | null, onUpdate?: (todo: Todo) => void) => () => void;
 }
 
+function computeNextDate(currentDateStr: string | undefined, recurrence: RecurrenceType): string {
+  const base = currentDateStr ? new Date(currentDateStr + 'T12:00:00') : new Date();
+  const safeBase = Number.isNaN(base.getTime()) ? new Date() : base;
+  if (recurrence === 'daily') {
+    safeBase.setDate(safeBase.getDate() + 1);
+  } else if (recurrence === 'weekly') {
+    safeBase.setDate(safeBase.getDate() + 7);
+  } else if (recurrence === 'monthly') {
+    safeBase.setMonth(safeBase.getMonth() + 1);
+  }
+  const y = safeBase.getFullYear();
+  const m = String(safeBase.getMonth() + 1).padStart(2, '0');
+  const d = String(safeBase.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 function mapDbTodo(t: any): Todo {
   return {
     id: t.id,
@@ -26,6 +42,7 @@ function mapDbTodo(t: any): Todo {
     dueDate: t.due_date || undefined,
     dueTime: t.due_time || undefined,
     reminderTime: t.reminder_time || undefined,
+    recurrence: (t.recurrence || 'none') as RecurrenceType,
     priority: t.priority || 'Medium',
     category: t.category || undefined,
     assignedTo: t.assigned_to || [],
@@ -68,6 +85,7 @@ function toDbTodo(t: Todo) {
     due_date: t.dueDate || null,
     due_time: t.dueTime || null,
     reminder_time: t.reminderTime || null,
+    recurrence: t.recurrence || 'none',
     priority: t.priority || 'Medium',
     category: t.category || null,
     assigned_to: t.assignedTo || [],
@@ -77,7 +95,9 @@ function toDbTodo(t: Todo) {
 }
 
 function sortTodos(list: Todo[]): Todo[] {
-  return [...list].sort((a, b) => (a.dueDate || '9999-99-99').localeCompare(b.dueDate || '9999-99-99'));
+  return [...list].sort((a, b) =>
+    (a.dueDate || '9999-99-99').localeCompare(b.dueDate || '9999-99-99')
+  );
 }
 
 export const useTodosStore = create<TodosState>((set, get) => ({
@@ -165,6 +185,7 @@ export const useTodosStore = create<TodosState>((set, get) => ({
       dueDate: data.dueDate,
       dueTime: data.dueTime,
       reminderTime: data.reminderTime,
+      recurrence: data.recurrence || 'none',
       priority: data.priority || 'Medium',
       category: data.category,
       assignedTo: data.assignedTo || [],
@@ -234,6 +255,27 @@ export const useTodosStore = create<TodosState>((set, get) => ({
     await writeJson(cacheKey('todos', existing.spaceId), nextTodos);
     await scheduleTodoReminder(updatedLocal);
 
+    // If marking a recurring reminder complete, spawn the next occurrence
+    const justCompleted = !existing.completed && Boolean(data.completed);
+    const rec = updatedLocal.recurrence || 'none';
+    if (justCompleted && rec !== 'none') {
+      const nextDueDate = computeNextDate(updatedLocal.dueDate, rec);
+      await get().addTodo({
+        spaceId: updatedLocal.spaceId,
+        title: updatedLocal.title,
+        description: updatedLocal.description,
+        dueDate: nextDueDate,
+        dueTime: updatedLocal.dueTime,
+        reminderTime: updatedLocal.reminderTime,
+        recurrence: rec,
+        priority: updatedLocal.priority,
+        category: updatedLocal.category,
+        assignedTo: updatedLocal.assignedTo,
+        authorId: updatedLocal.authorId,
+        completed: false,
+      });
+    }
+
     if (!session?.user) return;
 
     const row = toDbTodo(updatedLocal);
@@ -247,6 +289,7 @@ export const useTodosStore = create<TodosState>((set, get) => ({
           due_date: row.due_date,
           due_time: row.due_time,
           reminder_time: row.reminder_time,
+          recurrence: row.recurrence,
           priority: row.priority,
           category: row.category,
           assigned_to: row.assigned_to,

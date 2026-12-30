@@ -9,3 +9,4 @@ export { EmptyState } from './EmptyState';
 export { CategoryPill } from './CategoryPill';
 export { GlassSurface } from './GlassSurface';
 export { AmbientBackdrop } from './AmbientBackdrop';
+export { AppTour } from './AppTour';

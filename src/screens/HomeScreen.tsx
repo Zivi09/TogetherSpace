@@ -1,9 +1,12 @@
-import React, { useEffect, useCallback } from 'react';
+import React, { useEffect, useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeContext';
-import { AmbientBackdrop, Avatar, GlassSurface } from '../components';
+import { AmbientBackdrop, AppTour, Avatar, GlassSurface } from '../components';
+import { readJson, writeJson } from '../lib/storage';
+import { hapticSuccess } from '../lib/haptics';
+import { saveWidgetSnapshot } from '../lib/widgetSnapshot';
 import { useAuthStore } from '../stores/authStore';
 import { useTodosStore } from '../stores/todosStore';
 import { useNotesStore } from '../stores/notesStore';
@@ -26,6 +29,13 @@ function getFormattedDate(): string {
   });
 }
 
+function getTodayIso(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
+
 export function HomeScreen({ navigation }: any) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -38,6 +48,18 @@ export function HomeScreen({ navigation }: any) {
   const { memos, fetchMemos } = useMemosStore();
 
   const [refreshing, setRefreshing] = React.useState(false);
+  const [tourVisible, setTourVisible] = React.useState(false);
+
+  useEffect(() => {
+    readJson<boolean>('@ts_app_tour_seen_v1', false).then((seen) => {
+      if (!seen) setTourVisible(true);
+    });
+  }, []);
+
+  const finishTour = async () => {
+    setTourVisible(false);
+    await writeJson('@ts_app_tour_seen_v1', true);
+  };
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -57,6 +79,23 @@ export function HomeScreen({ navigation }: any) {
   useEffect(() => {
     onRefresh();
   }, [activeSpaceId]);
+
+  useEffect(() => {
+    saveWidgetSnapshot(space ? space.name : 'Personal Space', notes, todos);
+  }, [space, notes, todos]);
+
+  const todayIso = getTodayIso();
+  const { overdueCount, dueTodayCount } = useMemo(() => {
+    let overdue = 0;
+    let dueToday = 0;
+    for (const t of todos) {
+      if (t.completed || !t.dueDate) continue;
+      const d = t.dueDate.slice(0, 10);
+      if (d < todayIso) overdue++;
+      else if (d === todayIso) dueToday++;
+    }
+    return { overdueCount: overdue, dueTodayCount: dueToday };
+  }, [todos, todayIso]);
 
   const urgentTodos = todos.filter((t) => !t.completed).slice(0, 3);
   const pendingTodosCount = todos.filter((t) => !t.completed).length;
@@ -81,7 +120,6 @@ export function HomeScreen({ navigation }: any) {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />
         }
       >
-        {/* Warm Editorial Header */}
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
             <Text style={[styles.dateLabel, { color: colors.textSecondary }]}>
@@ -89,12 +127,21 @@ export function HomeScreen({ navigation }: any) {
             </Text>
             <Text style={[styles.greeting, { color: colors.text }]}>{greetingLine}</Text>
           </View>
-          <Pressable onPress={() => navigation.navigate('Settings')} hitSlop={8}>
-            <Avatar user={user} size={42} showBorder={false} />
-          </Pressable>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Pressable
+              onPress={() => setTourVisible(true)}
+              style={[styles.tourPill, { backgroundColor: colors.surfaceVariant }]}
+              hitSlop={6}
+            >
+              <Ionicons name="compass-outline" size={16} color={colors.primary} />
+              <Text style={[styles.tourPillText, { color: colors.text }]}>Tour</Text>
+            </Pressable>
+            <Pressable onPress={() => navigation.navigate('Settings')} hitSlop={8}>
+              <Avatar user={user} size={42} showBorder={false} />
+            </Pressable>
+          </View>
         </View>
 
-        {/* Unified Liquid Glass Space Card */}
         <GlassSurface borderRadius={26} style={styles.heroCard} contentStyle={styles.heroInner}>
           <View style={styles.heroTopRow}>
             <Pressable
@@ -166,7 +213,42 @@ export function HomeScreen({ navigation }: any) {
           )}
         </GlassSurface>
 
-        {/* Upcoming Reminders */}
+        {/* In-App Due / Overdue Reminder Alert Banner */}
+        {(overdueCount > 0 || dueTodayCount > 0) && (
+          <Pressable
+            onPress={() => navigation.navigate('ToDo')}
+            style={[
+              styles.alertBanner,
+              {
+                backgroundColor:
+                  overdueCount > 0 ? colors.error + '14' : colors.primaryLight,
+                borderColor: overdueCount > 0 ? colors.error + '45' : colors.primary + '45',
+              },
+            ]}
+          >
+            <Ionicons
+              name="notifications-outline"
+              size={18}
+              color={overdueCount > 0 ? colors.error : colors.primary}
+            />
+            <Text
+              style={[
+                styles.alertText,
+                { color: overdueCount > 0 ? colors.error : colors.primary },
+              ]}
+            >
+              {overdueCount > 0
+                ? `${overdueCount} overdue${dueTodayCount > 0 ? ` · ${dueTodayCount} due today` : ''}`
+                : `${dueTodayCount} reminder${dueTodayCount === 1 ? '' : 's'} due today`}
+            </Text>
+            <Ionicons
+              name="chevron-forward"
+              size={16}
+              color={overdueCount > 0 ? colors.error : colors.primary}
+            />
+          </Pressable>
+        )}
+
         <View style={styles.sectionHeader}>
           <Text style={[styles.sectionTitle, { color: colors.text }]}>Up Next</Text>
           <Pressable onPress={() => navigation.navigate('ToDo')}>
@@ -176,48 +258,62 @@ export function HomeScreen({ navigation }: any) {
 
         <View style={styles.sectionBody}>
           {urgentTodos.length > 0 ? (
-            urgentTodos.map((t) => (
-              <Pressable
-                key={t.id}
-                onPress={() =>
-                  updateTodo(t.id, {
-                    completed: true,
-                    completedBy: currentUserId,
-                    completedAt: new Date().toISOString(),
-                  })
-                }
-                style={[
-                  styles.reminderRow,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
-                ]}
-              >
-                <View
+            urgentTodos.map((t) => {
+              const isOverdue = t.dueDate && t.dueDate.slice(0, 10) < todayIso;
+              return (
+                <Pressable
+                  key={t.id}
+                  onPress={() => {
+                    hapticSuccess();
+                    updateTodo(t.id, {
+                      completed: true,
+                      completedBy: currentUserId,
+                      completedAt: new Date().toISOString(),
+                    });
+                  }}
                   style={[
-                    styles.checkCircle,
-                    {
-                      borderColor:
-                        t.priority === 'High' ? colors.primary : colors.textSecondary,
-                    },
+                    styles.reminderRow,
+                    { backgroundColor: colors.surface, borderColor: colors.border },
                   ]}
-                />
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.reminderTitle, { color: colors.text }]} numberOfLines={1}>
-                    {t.title}
-                  </Text>
-                  {t.dueDate ? (
-                    <Text style={[styles.reminderMeta, { color: colors.textSecondary }]}>
-                      {t.dueDate}
-                      {t.dueTime ? ` at ${t.dueTime}` : ''}
+                >
+                  <View
+                    style={[
+                      styles.checkCircle,
+                      {
+                        borderColor: isOverdue
+                          ? colors.error
+                          : t.priority === 'High'
+                          ? colors.primary
+                          : colors.textSecondary,
+                      },
+                    ]}
+                  />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.reminderTitle, { color: colors.text }]} numberOfLines={1}>
+                      {t.title}
                     </Text>
-                  ) : null}
-                </View>
-                {t.priority === 'High' && (
-                  <View style={[styles.priorityPill, { backgroundColor: colors.primaryLight }]}>
-                    <Text style={[styles.priorityPillText, { color: colors.primary }]}>Focus</Text>
+                    {t.dueDate ? (
+                      <Text
+                        style={[
+                          styles.reminderMeta,
+                          { color: isOverdue ? colors.error : colors.textSecondary },
+                        ]}
+                      >
+                        {isOverdue ? 'Overdue · ' : ''}
+                        {t.dueDate}
+                        {t.dueTime ? ` at ${t.dueTime}` : ''}
+                        {t.recurrence && t.recurrence !== 'none' ? ` · ↻ ${t.recurrence}` : ''}
+                      </Text>
+                    ) : null}
                   </View>
-                )}
-              </Pressable>
-            ))
+                  {t.priority === 'High' && (
+                    <View style={[styles.priorityPill, { backgroundColor: colors.primaryLight }]}>
+                      <Text style={[styles.priorityPillText, { color: colors.primary }]}>Focus</Text>
+                    </View>
+                  )}
+                </Pressable>
+              );
+            })
           ) : (
             <Pressable
               onPress={() => navigation.navigate('ToDo', { openAdd: Date.now() })}
@@ -233,7 +329,6 @@ export function HomeScreen({ navigation }: any) {
           )}
         </View>
 
-        {/* Recent Notes */}
         <View style={styles.sectionHeader}>
           <Text style={[styles.sectionTitle, { color: colors.text }]}>Recent Notes</Text>
           <Pressable onPress={() => navigation.navigate('Notes')}>
@@ -286,7 +381,6 @@ export function HomeScreen({ navigation }: any) {
           )}
         </View>
 
-        {/* Latest Memo */}
         <View style={styles.sectionHeader}>
           <Text style={[styles.sectionTitle, { color: colors.text }]}>Latest Memo</Text>
           <Pressable onPress={() => navigation.navigate('Memos')}>
@@ -316,7 +410,7 @@ export function HomeScreen({ navigation }: any) {
                 </Text>
               </View>
               <Text style={[styles.noteRowBody, { color: colors.text }]} numberOfLines={3}>
-                {latestMemo.content}
+                {latestMemo.content || (latestMemo.imageUrl ? 'Shared a photo' : '')}
               </Text>
             </Pressable>
           ) : (
@@ -334,6 +428,7 @@ export function HomeScreen({ navigation }: any) {
           )}
         </View>
       </ScrollView>
+      <AppTour visible={tourVisible} onFinish={finishTour} />
     </View>
   );
 }
@@ -354,8 +449,20 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
     marginBottom: 2,
   },
+  tourPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 16,
+  },
+  tourPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
   greeting: { fontSize: 27, fontWeight: '800', letterSpacing: -0.4 },
-  heroCard: { marginBottom: 28 },
+  heroCard: { marginBottom: 18 },
   heroInner: { padding: 18 },
   heroTopRow: { flexDirection: 'row', alignItems: 'center' },
   heroSpaceBtn: { flexDirection: 'row', alignItems: 'center', flex: 1, gap: 12 },
@@ -383,6 +490,17 @@ const styles = StyleSheet.create({
     marginTop: 14,
   },
   subtleSyncText: { fontSize: 12, fontWeight: '600', flexShrink: 1 },
+  alertBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    marginBottom: 22,
+  },
+  alertText: { flex: 1, fontSize: 13, fontWeight: '700' },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',

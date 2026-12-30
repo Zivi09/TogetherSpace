@@ -9,10 +9,14 @@ import {
   Modal,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
+import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeContext';
 import { AmbientBackdrop, Card, Avatar, Button, Input } from '../components';
+import { hapticLight, hapticSuccess } from '../lib/haptics';
+import { getSyncQueue, removeSyncOperation, SyncOperation } from '../lib/syncQueue';
 import { useAuthStore } from '../stores/authStore';
 
 export function SettingsScreen({ navigation }: any) {
@@ -25,13 +29,25 @@ export function SettingsScreen({ navigation }: any) {
     pendingSyncCount,
     syncNow,
     updateProfile,
+    updateAvatar,
     leaveSpace,
+    regenerateInviteCode,
+    removeMember,
     logout,
   } = useAuthStore();
 
   const [editModalVisible, setEditModalVisible] = useState(false);
+  const [membersModalVisible, setMembersModalVisible] = useState(false);
+  const [queueModalVisible, setQueueModalVisible] = useState(false);
+  const [queueItems, setQueueItems] = useState<SyncOperation[]>([]);
   const [editName, setEditName] = useState(user?.name || '');
   const [syncing, setSyncing] = useState(false);
+
+  const openQueueInspector = async () => {
+    const items = await getSyncQueue();
+    setQueueItems(items);
+    setQueueModalVisible(true);
+  };
 
   const handleLogout = () => {
     Alert.alert('Sign Out', 'Your local personal data stays saved on this device.', [
@@ -48,6 +64,7 @@ export function SettingsScreen({ navigation }: any) {
     setSyncing(true);
     try {
       const res = await syncNow();
+      hapticSuccess();
       Alert.alert(
         'Sync Complete',
         res.remaining === 0
@@ -61,17 +78,85 @@ export function SettingsScreen({ navigation }: any) {
 
   const handleCopyInvite = async () => {
     if (!space?.inviteCode) return;
+    hapticLight();
     await Clipboard.setStringAsync(space.inviteCode);
     Alert.alert('Copied', `Invite code ${space.inviteCode} copied`);
+  };
+
+  const handleRegenerateCode = () => {
+    if (!space) return;
+    Alert.alert(
+      'Regenerate Invite Code',
+      'The old code will stop working immediately. Generate a new 6-digit code?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Regenerate',
+          onPress: async () => {
+            try {
+              const newCode = await regenerateInviteCode(space.id);
+              hapticSuccess();
+              Alert.alert('Updated', `New invite code: ${newCode}`);
+            } catch (e: any) {
+              Alert.alert('Error', e?.message ?? 'Could not regenerate code');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleRemoveMember = (memberId: string, memberName: string) => {
+    if (!space) return;
+    Alert.alert('Remove Member', `Remove ${memberName} from "${space.name}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await removeMember(space.id, memberId);
+            hapticSuccess();
+          } catch (e: any) {
+            Alert.alert('Error', e?.message ?? 'Failed to remove member');
+          }
+        },
+      },
+    ]);
   };
 
   const handleSaveProfile = async () => {
     if (!editName.trim()) return;
     await updateProfile(editName.trim());
+    hapticSuccess();
     setEditModalVisible(false);
   };
 
+  const handlePickAvatar = async () => {
+    if (isGuest) return;
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('Permission needed', 'Allow photo library access to set an avatar.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.8,
+    });
+    if (result.canceled || !result.assets?.[0]) return;
+    const manipulated = await ImageManipulator.manipulateAsync(
+      result.assets[0].uri,
+      [{ resize: { width: 400, height: 400 } }],
+      { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG }
+    );
+    await updateAvatar({ uri: manipulated.uri, type: 'image/jpeg', name: 'avatar.jpg' });
+    hapticSuccess();
+  };
+
   const members = space?.members || [];
+  const isOwner = Boolean(space && user && space.ownerId === user.id);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -86,7 +171,9 @@ export function SettingsScreen({ navigation }: any) {
         <Text style={[styles.title, { color: colors.text }]}>Settings</Text>
 
         <Card style={styles.profileCard}>
-          <Avatar user={user} size={58} showBorder={false} />
+          <Pressable onPress={handlePickAvatar} disabled={isGuest}>
+            <Avatar user={user} size={64} showBorder={!isGuest} />
+          </Pressable>
           <Text style={[styles.names, { color: colors.text }]}>
             {isGuest ? 'Offline Guest' : user?.name || user?.email}
           </Text>
@@ -131,6 +218,17 @@ export function SettingsScreen({ navigation }: any) {
             </View>
             <Ionicons name="cloud-upload-outline" size={20} color={colors.primary} />
           </Pressable>
+          {!isGuest && pendingSyncCount > 0 && (
+            <>
+              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+              <Pressable onPress={openQueueInspector} style={styles.row}>
+                <Text style={[styles.rowLabel, { color: colors.text }]}>
+                  Inspect Pending Queue ({pendingSyncCount})
+                </Text>
+                <Ionicons name="list-outline" size={18} color={colors.textSecondary} />
+              </Pressable>
+            </>
+          )}
         </Card>
 
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>SPACES</Text>
@@ -139,8 +237,21 @@ export function SettingsScreen({ navigation }: any) {
             <Text style={[styles.rowLabel, { color: colors.text }]}>Manage & Switch Spaces</Text>
             <Ionicons name="chevron-forward" size={18} color={colors.textSecondary} />
           </Pressable>
-          {space?.inviteCode ? (
+          {space ? (
             <>
+              <View style={[styles.divider, { backgroundColor: colors.border }]} />
+              <Pressable onPress={() => setMembersModalVisible(true)} style={styles.row}>
+                <View>
+                  <Text style={[styles.rowLabel, { color: colors.text }]}>
+                    Members ({members.length})
+                  </Text>
+                  <Text style={[styles.rowSub, { color: colors.textSecondary }]}>
+                    {isOwner ? 'View or manage space members' : 'See who is in this space'}
+                  </Text>
+                </View>
+                <Ionicons name="people-outline" size={18} color={colors.primary} />
+              </Pressable>
+
               <View style={[styles.divider, { backgroundColor: colors.border }]} />
               <Pressable onPress={handleCopyInvite} style={styles.row}>
                 <View>
@@ -153,7 +264,18 @@ export function SettingsScreen({ navigation }: any) {
                 </View>
                 <Ionicons name="copy-outline" size={18} color={colors.primary} />
               </Pressable>
-              {space.ownerId !== user?.id && (
+
+              {isOwner ? (
+                <>
+                  <View style={[styles.divider, { backgroundColor: colors.border }]} />
+                  <Pressable onPress={handleRegenerateCode} style={styles.row}>
+                    <Text style={[styles.rowLabel, { color: colors.text }]}>
+                      Regenerate Invite Code
+                    </Text>
+                    <Ionicons name="refresh-outline" size={18} color={colors.textSecondary} />
+                  </Pressable>
+                </>
+              ) : (
                 <>
                   <View style={[styles.divider, { backgroundColor: colors.border }]} />
                   <Pressable
@@ -196,7 +318,10 @@ export function SettingsScreen({ navigation }: any) {
           <View style={styles.row}>
             <Text style={[styles.rowLabel, { color: colors.text }]}>Theme</Text>
             <Pressable
-              onPress={toggleTheme}
+              onPress={() => {
+                hapticLight();
+                toggleTheme();
+              }}
               style={[styles.toggle, { backgroundColor: colors.surfaceVariant }]}
             >
               <Ionicons
@@ -243,6 +368,7 @@ export function SettingsScreen({ navigation }: any) {
         </Pressable>
       </View>
 
+      {/* Edit Profile Modal */}
       <Modal
         visible={editModalVisible}
         transparent
@@ -276,6 +402,132 @@ export function SettingsScreen({ navigation }: any) {
               />
               <Button title="Save" onPress={handleSaveProfile} style={{ flex: 1 }} />
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Space Members Modal */}
+      <Modal
+        visible={membersModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setMembersModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setMembersModalVisible(false)}
+          />
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.surface, paddingBottom: Math.max(insets.bottom, 20) },
+            ]}
+          >
+            <Text style={[styles.modalTitle, { color: colors.text }]}>
+              {space?.name} Members
+            </Text>
+            <ScrollView style={{ maxHeight: 320 }} showsVerticalScrollIndicator={false}>
+              {members.map((m) => {
+                const memberIsOwner = m.id === space?.ownerId;
+                return (
+                  <View
+                    key={m.id}
+                    style={[styles.memberRow, { backgroundColor: colors.surfaceVariant }]}
+                  >
+                    <Avatar user={m} size={36} showBorder={false} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.memberName, { color: colors.text }]}>
+                        {m.name || m.email}
+                      </Text>
+                      <Text style={[styles.memberRole, { color: colors.textSecondary }]}>
+                        {memberIsOwner ? 'Owner' : 'Member'}
+                        {m.email ? ` · ${m.email}` : ''}
+                      </Text>
+                    </View>
+                    {isOwner && !memberIsOwner && (
+                      <Pressable
+                        onPress={() => handleRemoveMember(m.id, m.name || m.email)}
+                        style={styles.removeBtn}
+                      >
+                        <Text style={{ color: colors.error, fontSize: 12, fontWeight: '700' }}>
+                          Remove
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                );
+              })}
+            </ScrollView>
+            <Button
+              title="Close"
+              onPress={() => setMembersModalVisible(false)}
+              variant="outline"
+              style={{ marginTop: 12 }}
+            />
+          </View>
+        </View>
+      </Modal>
+
+      {/* Pending Sync Queue Inspector Modal */}
+      <Modal
+        visible={queueModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setQueueModalVisible(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setQueueModalVisible(false)}
+          />
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.surface, paddingBottom: Math.max(insets.bottom, 20) },
+            ]}
+          >
+            <Text style={[styles.modalTitle, { color: colors.text }]}>Pending Sync Queue</Text>
+            <ScrollView style={{ maxHeight: 300 }} showsVerticalScrollIndicator={false}>
+              {queueItems.length === 0 ? (
+                <Text style={{ color: colors.textSecondary, paddingVertical: 16 }}>
+                  No pending items.
+                </Text>
+              ) : (
+                queueItems.map((op) => (
+                  <View
+                    key={`${op.table}_${op.id}`}
+                    style={[styles.memberRow, { backgroundColor: colors.surfaceVariant }]}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.memberName, { color: colors.text }]}>
+                        {op.table} · {op.action}
+                      </Text>
+                      <Text style={[styles.memberRole, { color: colors.textSecondary }]}>
+                        {new Date(op.queuedAt).toLocaleString()}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={async () => {
+                        await removeSyncOperation(op.table, op.id);
+                        setQueueItems(await getSyncQueue());
+                      }}
+                      style={styles.removeBtn}
+                    >
+                      <Text style={{ color: colors.error, fontSize: 12, fontWeight: '700' }}>
+                        Discard
+                      </Text>
+                    </Pressable>
+                  </View>
+                ))
+              )}
+            </ScrollView>
+            <Button
+              title="Close"
+              onPress={() => setQueueModalVisible(false)}
+              variant="outline"
+              style={{ marginTop: 12 }}
+            />
           </View>
         </View>
       </Modal>
@@ -335,4 +587,15 @@ const styles = StyleSheet.create({
   modalOverlay: { flex: 1, backgroundColor: 'rgba(20,18,16,0.42)', justifyContent: 'flex-end' },
   modalCard: { padding: 20, borderTopLeftRadius: 28, borderTopRightRadius: 28 },
   modalTitle: { fontSize: 20, fontWeight: '800', marginBottom: 14 },
+  memberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 16,
+    marginBottom: 8,
+    gap: 12,
+  },
+  memberName: { fontSize: 14, fontWeight: '700' },
+  memberRole: { fontSize: 12, marginTop: 1 },
+  removeBtn: { paddingHorizontal: 10, paddingVertical: 6 },
 });

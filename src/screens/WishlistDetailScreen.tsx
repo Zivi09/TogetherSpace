@@ -202,8 +202,20 @@ export function WishlistDetailScreen({ route, navigation }: any) {
               </Pressable>
               <Pressable
                 onPress={() => {
-                  const u = url.trim().startsWith('http') ? url.trim() : `https://${url.trim()}`;
-                  Linking.openURL(u).catch(() => Alert.alert('Error', 'Could not open link'));
+                  const raw = url.trim();
+                  const candidate = raw.startsWith('http://') || raw.startsWith('https://') ? raw : `https://${raw}`;
+                  try {
+                    const parsed = new URL(candidate);
+                    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+                      Alert.alert('Invalid URL', 'Only http and https links are allowed.');
+                      return;
+                    }
+                    Linking.openURL(parsed.toString()).catch(() =>
+                      Alert.alert('Error', 'Could not open link')
+                    );
+                  } catch {
+                    Alert.alert('Invalid URL', 'Please enter a valid web link.');
+                  }
                 }}
                 style={[styles.urlBtn, { backgroundColor: colors.primary }]}
               >

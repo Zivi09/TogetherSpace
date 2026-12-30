@@ -130,3 +130,24 @@ export async function scheduleTodoReminder(todo: Todo): Promise<void> {
     // Ignore scheduling errors silently
   }
 }
+
+export async function registerForPushNotificationsAsync(): Promise<string | null> {
+  const Notifications = getNotificationsModule();
+  if (!Notifications) return null;
+
+  const granted = await ensureNotificationPermissions();
+  if (!granted) return null;
+
+  try {
+    const ConstantsModule = require('expo-constants');
+    const Constants = ConstantsModule?.default ?? ConstantsModule;
+    const projectId =
+      Constants?.expoConfig?.extra?.eas?.projectId ?? Constants?.easConfig?.projectId;
+    const tokenRes = await Notifications.getExpoPushTokenAsync(
+      projectId ? { projectId } : undefined
+    );
+    return tokenRes?.data ?? null;
+  } catch {
+    return null;
+  }
+}

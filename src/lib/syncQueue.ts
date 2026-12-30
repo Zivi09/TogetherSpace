@@ -13,7 +13,7 @@ export interface SyncFilePayload {
   uri: string;
   type?: string;
   name?: string;
-  bucket: 'uploads' | 'shopping' | 'wishlist';
+  bucket: 'uploads' | 'memos' | 'shopping' | 'wishlist';
 }
 
 export interface SyncOperation {
@@ -48,6 +48,18 @@ export async function getSyncQueue(): Promise<SyncOperation[]> {
 export async function getPendingCount(): Promise<number> {
   const queue = await getSyncQueue();
   return queue.length;
+}
+
+export async function removeSyncOperation(table: SyncTable, id: string): Promise<void> {
+  const queue = await getSyncQueue();
+  const next = queue.filter((op) => !(op.table === table && op.id === id));
+  await writeJson(SYNC_QUEUE_KEY, next);
+  await notifyListeners(next);
+}
+
+export async function clearSyncQueue(): Promise<void> {
+  await writeJson(SYNC_QUEUE_KEY, []);
+  await notifyListeners([]);
 }
 
 export async function enqueueSync(op: SyncOperation): Promise<void> {
@@ -95,11 +107,15 @@ export async function uploadFileToSupabase(
 
   if (uploadError) throw uploadError;
 
-  const {
-    data: { publicUrl },
-  } = supabase.storage.from(file.bucket).getPublicUrl(filePath);
+  const { data: signedData, error: signError } = await supabase.storage
+    .from(file.bucket)
+    .createSignedUrl(filePath, 60 * 60 * 24 * 365);
 
-  return publicUrl;
+  if (signError || !signedData?.signedUrl) {
+    throw signError || new Error('Failed to create signed URL');
+  }
+
+  return signedData.signedUrl;
 }
 
 export async function flushSyncQueue(): Promise<{ synced: number; remaining: number }> {
@@ -166,51 +182,58 @@ export async function flushSyncQueue(): Promise<{ synced: number; remaining: num
 
 export async function adoptGuestPersonalData(userId: string): Promise<void> {
   const tables: { table: SyncTable; cacheName: string; toRow: (item: any) => Record<string, any> }[] = [
-    {
-      table: 'notes',
-      cacheName: 'notes',
-      toRow: (n) => ({
-        id: n.id,
-        space_id: null,
-        author_id: userId,
-        title: n.title,
-        content: n.content || '',
-        category: n.category || 'Personal',
-        emoji: n.emoji || null,
-        is_pinned: Boolean(n.isPinned),
-        last_edited_by: userId,
-      }),
-    },
-    {
-      table: 'todos',
-      cacheName: 'todos',
-      toRow: (t) => ({
-        id: t.id,
-        space_id: null,
-        author_id: userId,
-        title: t.title,
-        description: t.description || null,
-        completed: Boolean(t.completed),
-        due_date: t.dueDate || null,
-        due_time: t.dueTime || null,
-        reminder_time: t.reminderTime || null,
-        priority: t.priority || 'Medium',
-        category: t.category || null,
-        completed_by: t.completed ? userId : null,
-        completed_at: t.completedAt || null,
-      }),
-    },
-    {
-      table: 'memos',
-      cacheName: 'memos',
-      toRow: (m) => ({
-        id: m.id,
-        space_id: null,
-        author_id: userId,
-        content: m.content,
-        reactions: m.reactions || {},
-      }),
-    },
+      {
+        table: 'notes',
+        cacheName: 'notes',
+        toRow: (n) => ({
+          id: n.id,
+          space_id: null,
+          author_id: userId,
+          title: n.title,
+          content: n.content || '',
+          checklist: n.checklist || [],
+          category: n.category || 'Personal',
+          folder: n.folder || null,
+          emoji: n.emoji || null,
+          is_pinned: Boolean(n.isPinned),
+          is_locked: Boolean(n.isLocked),
+          last_edited_by: userId,
+        }),
+      },
+      {
+        table: 'todos',
+        cacheName: 'todos',
+        toRow: (t) => ({
+          id: t.id,
+          space_id: null,
+          author_id: userId,
+          title: t.title,
+          description: t.description || null,
+          completed: Boolean(t.completed),
+          due_date: t.dueDate || null,
+          due_time: t.dueTime || null,
+          reminder_time: t.reminderTime || null,
+          recurrence: t.recurrence || 'none',
+          priority: t.priority || 'Medium',
+          category: t.category || null,
+          assigned_to: t.assignedTo || [],
+          completed_by: t.completed ? userId : null,
+          completed_at: t.completedAt || null,
+        }),
+      },
+      {
+        table: 'memos',
+        cacheName: 'memos',
+        toRow: (m) => ({
+          id: m.id,
+          space_id: null,
+          author_id: userId,
+          content: m.content || '',
+          image_url: m.imageUrl || null,
+          reply_to_id: m.replyToId || null,
+          reactions: m.reactions || {},
+        }),
+      },
     {
       table: 'shopping_items',
       cacheName: 'shopping_items',
@@ -271,17 +294,23 @@ export async function adoptGuestPersonalData(userId: string): Promise<void> {
         item.pendingSync = true;
         changed = true;
         const localFile =
-          (cfg.table === 'uploads' || cfg.table === 'shopping_items' || cfg.table === 'wishlist_items') &&
+          (cfg.table === 'uploads' ||
+            cfg.table === 'memos' ||
+            cfg.table === 'shopping_items' ||
+            cfg.table === 'wishlist_items') &&
           item.imageUrl &&
           !String(item.imageUrl).startsWith('http')
             ? {
                 uri: item.imageUrl,
                 type: 'image/jpeg',
                 name: 'photo.jpg',
-                bucket: (cfg.table === 'uploads' ? 'uploads' : cfg.table === 'shopping_items' ? 'shopping' : 'wishlist') as
-                  | 'uploads'
-                  | 'shopping'
-                  | 'wishlist',
+                bucket: (cfg.table === 'uploads'
+                  ? 'uploads'
+                  : cfg.table === 'memos'
+                  ? 'memos'
+                  : cfg.table === 'shopping_items'
+                  ? 'shopping'
+                  : 'wishlist') as 'uploads' | 'memos' | 'shopping' | 'wishlist',
               }
             : undefined;
 

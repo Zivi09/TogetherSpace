@@ -10,11 +10,17 @@ import {
   KeyboardAvoidingView,
   Platform,
   Keyboard,
+  Image,
+  Modal,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/ThemeContext';
 import { AmbientBackdrop, Avatar, EmptyState } from '../components';
+import { hapticLight, hapticSelection } from '../lib/haptics';
+import { markMemosSeen } from '../lib/unreadMemos';
 import { useAuthStore } from '../stores/authStore';
 import { useMemosStore } from '../stores/memosStore';
 import { MEMO_MAX_LENGTH, MEMO_REACTIONS } from '../config/constants';
@@ -28,6 +34,9 @@ export function MemosScreen({ route }: any) {
   const { user, activeSpaceId, space } = useAuthStore();
   const { memos, fetchMemos, addMemo, deleteMemo, toggleReaction, subscribe } = useMemosStore();
   const [content, setContent] = useState('');
+  const [attachedUri, setAttachedUri] = useState<string | null>(null);
+  const [replyTo, setReplyTo] = useState<Memo | null>(null);
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [reactingMemoId, setReactingMemoId] = useState<string | null>(null);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
@@ -38,6 +47,12 @@ export function MemosScreen({ route }: any) {
   useEffect(() => {
     fetchMemos(activeSpaceId);
   }, [activeSpaceId]);
+
+  useEffect(() => {
+    if (memos.length > 0) {
+      markMemosSeen(activeSpaceId, memos[memos.length - 1].created);
+    }
+  }, [memos, activeSpaceId]);
 
   useEffect(() => {
     return subscribe(activeSpaceId, () => {
@@ -63,17 +78,45 @@ export function MemosScreen({ route }: any) {
 
   const currentUserId = user?.id || LOCAL_GUEST_ID;
 
+  const pickAttachment = async () => {
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('Permission needed', 'Allow photo library access to attach an image.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.85,
+    });
+    if (result.canceled || !result.assets?.[0]) return;
+    const manipulated = await ImageManipulator.manipulateAsync(
+      result.assets[0].uri,
+      [{ resize: { width: 1080 } }],
+      { compress: 0.8, format: ImageManipulator.SaveFormat.JPEG }
+    );
+    setAttachedUri(manipulated.uri);
+  };
+
   const send = async () => {
     const text = content.trim();
-    if (!text) return;
+    if (!text && !attachedUri) return;
     setSending(true);
+    hapticLight();
     try {
-      await addMemo({
-        spaceId: activeSpaceId ?? null,
-        content: text.slice(0, MEMO_MAX_LENGTH),
-        authorId: currentUserId,
-      });
+      await addMemo(
+        {
+          spaceId: activeSpaceId ?? null,
+          content: text.slice(0, MEMO_MAX_LENGTH),
+          replyToId: replyTo?.id ?? null,
+          authorId: currentUserId,
+        },
+        attachedUri
+          ? { uri: attachedUri, type: 'image/jpeg', name: `memo_${Date.now()}.jpg` }
+          : undefined
+      );
       setContent('');
+      setAttachedUri(null);
+      setReplyTo(null);
       setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
     } catch (e: any) {
       Alert.alert('Error', e?.message ?? 'Failed to send memo');
@@ -93,6 +136,9 @@ export function MemosScreen({ route }: any) {
   const renderMemo = ({ item }: { item: Memo }) => {
     const isMe = item.authorId === currentUserId;
     const author = item.author ?? (isMe ? user : undefined);
+    const parentMemo = item.replyToId
+      ? memos.find((m) => m.id === item.replyToId)
+      : undefined;
 
     const reactionEntries = Object.values(item.reactions || {}).reduce<Record<string, number>>(
       (acc, emoji) => {
@@ -104,7 +150,9 @@ export function MemosScreen({ route }: any) {
 
     return (
       <View style={[styles.memoRow, isMe ? styles.memoRowMe : styles.memoRowThem]}>
-        {!isMe && <Avatar user={author ?? null} size={30} showBorder={false} style={styles.memoAvatar} />}
+        {!isMe && (
+          <Avatar user={author ?? null} size={30} showBorder={false} style={styles.memoAvatar} />
+        )}
         <View style={styles.memoContentWrap}>
           {!isMe && (
             <Text style={[styles.senderName, { color: colors.textSecondary }]}>
@@ -112,8 +160,25 @@ export function MemosScreen({ route }: any) {
             </Text>
           )}
 
+          {parentMemo && (
+            <View
+              style={[
+                styles.replyQuote,
+                { backgroundColor: colors.surfaceVariant, borderLeftColor: colors.primary },
+                isMe && { alignSelf: 'flex-end' },
+              ]}
+            >
+              <Text style={[styles.replyQuoteText, { color: colors.textSecondary }]} numberOfLines={1}>
+                {parentMemo.content || 'Photo'}
+              </Text>
+            </View>
+          )}
+
           <Pressable
-            onPress={() => setReactingMemoId(reactingMemoId === item.id ? null : item.id)}
+            onPress={() => {
+              hapticSelection();
+              setReactingMemoId(reactingMemoId === item.id ? null : item.id);
+            }}
             onLongPress={() => confirmDelete(item)}
             style={[
               styles.bubble,
@@ -127,9 +192,16 @@ export function MemosScreen({ route }: any) {
                   },
             ]}
           >
-            <Text style={[styles.memoText, { color: isMe ? '#FFFFFF' : colors.text }]}>
-              {item.content}
-            </Text>
+            {item.imageUrl ? (
+              <Pressable onPress={() => setPreviewImage(item.imageUrl!)}>
+                <Image source={{ uri: item.imageUrl }} style={styles.memoImage} />
+              </Pressable>
+            ) : null}
+            {item.content ? (
+              <Text style={[styles.memoText, { color: isMe ? '#FFFFFF' : colors.text }]}>
+                {item.content}
+              </Text>
+            ) : null}
           </Pressable>
 
           {reactingMemoId === item.id && (
@@ -144,6 +216,7 @@ export function MemosScreen({ route }: any) {
                 <Pressable
                   key={emoji}
                   onPress={() => {
+                    hapticLight();
                     toggleReaction(item.id, currentUserId, emoji);
                     setReactingMemoId(null);
                   }}
@@ -152,6 +225,17 @@ export function MemosScreen({ route }: any) {
                   <Text style={{ fontSize: 17 }}>{emoji}</Text>
                 </Pressable>
               ))}
+              <View style={[styles.actionSep, { backgroundColor: colors.border }]} />
+              <Pressable
+                onPress={() => {
+                  setReplyTo(item);
+                  setReactingMemoId(null);
+                  setTimeout(() => inputRef.current?.focus(), 100);
+                }}
+                style={styles.replyActionBtn}
+              >
+                <Ionicons name="arrow-undo-outline" size={16} color={colors.primary} />
+              </Pressable>
             </View>
           )}
 
@@ -159,7 +243,10 @@ export function MemosScreen({ route }: any) {
             {Object.entries(reactionEntries).map(([emoji, count]) => (
               <Pressable
                 key={emoji}
-                onPress={() => toggleReaction(item.id, currentUserId, emoji)}
+                onPress={() => {
+                  hapticLight();
+                  toggleReaction(item.id, currentUserId, emoji);
+                }}
                 style={[styles.reactionBadge, { backgroundColor: colors.surfaceVariant }]}
               >
                 <Text style={styles.reactionEmoji}>{emoji}</Text>
@@ -178,6 +265,8 @@ export function MemosScreen({ route }: any) {
   const dockSpacer = keyboardVisible
     ? Math.max(insets.bottom, 8)
     : Math.max(insets.bottom, 10) + 114;
+
+  const canSend = Boolean(content.trim() || attachedUri);
 
   return (
     <KeyboardAvoidingView
@@ -220,7 +309,7 @@ export function MemosScreen({ route }: any) {
           <EmptyState
             emoji="💬"
             title="A quiet space for quick memos"
-            subtitle="Drop thoughts, reminders, or links — tap any memo to react."
+            subtitle="Drop thoughts, photos, or replies — tap any memo to react."
           />
         </View>
       ) : (
@@ -237,7 +326,7 @@ export function MemosScreen({ route }: any) {
 
       <View
         style={[
-          styles.footer,
+          styles.footerWrap,
           {
             backgroundColor: colors.background,
             borderTopColor: colors.border,
@@ -245,34 +334,78 @@ export function MemosScreen({ route }: any) {
           },
         ]}
       >
-        <View
-          style={[
-            styles.inputContainer,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <TextInput
-            ref={inputRef}
-            placeholder="Write a quick memo..."
-            value={content}
-            onChangeText={setContent}
-            style={[styles.input, { color: colors.text }]}
-            placeholderTextColor={colors.textSecondary}
-            multiline
-            maxLength={MEMO_MAX_LENGTH}
-          />
+        {replyTo && (
+          <View style={[styles.composerBanner, { backgroundColor: colors.surfaceVariant }]}>
+            <Text style={[styles.composerBannerText, { color: colors.text }]} numberOfLines={1}>
+              Replying to: {replyTo.content || 'Photo'}
+            </Text>
+            <Pressable onPress={() => setReplyTo(null)}>
+              <Ionicons name="close-circle" size={18} color={colors.textSecondary} />
+            </Pressable>
+          </View>
+        )}
+
+        {attachedUri && (
+          <View style={styles.attachmentPreviewRow}>
+            <Image source={{ uri: attachedUri }} style={styles.attachmentThumb} />
+            <Pressable onPress={() => setAttachedUri(null)} style={styles.removeAttachBtn}>
+              <Ionicons name="close-circle" size={20} color={colors.error} />
+            </Pressable>
+          </View>
+        )}
+
+        <View style={styles.footer}>
+          <Pressable
+            onPress={pickAttachment}
+            style={[styles.attachBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          >
+            <Ionicons name="image-outline" size={20} color={colors.textSecondary} />
+          </Pressable>
+
+          <View
+            style={[
+              styles.inputContainer,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <TextInput
+              ref={inputRef}
+              placeholder="Write a quick memo..."
+              value={content}
+              onChangeText={setContent}
+              style={[styles.input, { color: colors.text }]}
+              placeholderTextColor={colors.textSecondary}
+              multiline
+              maxLength={MEMO_MAX_LENGTH}
+            />
+          </View>
+
+          <Pressable
+            onPress={send}
+            disabled={!canSend || sending}
+            style={[
+              styles.sendBtn,
+              { backgroundColor: colors.primary, opacity: canSend ? 1 : 0.45 },
+            ]}
+          >
+            <Ionicons name="arrow-up" size={20} color="#fff" />
+          </Pressable>
         </View>
-        <Pressable
-          onPress={send}
-          disabled={!content.trim() || sending}
-          style={[
-            styles.sendBtn,
-            { backgroundColor: colors.primary, opacity: content.trim() ? 1 : 0.45 },
-          ]}
-        >
-          <Ionicons name="arrow-up" size={20} color="#fff" />
-        </Pressable>
       </View>
+
+      {/* Fullscreen Image Preview */}
+      <Modal
+        visible={Boolean(previewImage)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewImage(null)}
+      >
+        <Pressable style={styles.previewOverlay} onPress={() => setPreviewImage(null)}>
+          {previewImage ? (
+            <Image source={{ uri: previewImage }} style={styles.previewFull} resizeMode="contain" />
+          ) : null}
+        </Pressable>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -302,10 +435,20 @@ const styles = StyleSheet.create({
   memoAvatar: { marginRight: 10 },
   memoContentWrap: { flexShrink: 1 },
   senderName: { fontSize: 12, fontWeight: '600', marginBottom: 4, marginLeft: 4 },
-  bubble: { paddingHorizontal: 15, paddingVertical: 11, borderRadius: 20 },
+  replyQuote: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+    borderLeftWidth: 3,
+    marginBottom: 4,
+  },
+  replyQuoteText: { fontSize: 12 },
+  bubble: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 20 },
+  memoImage: { width: 200, height: 150, borderRadius: 14, marginBottom: 6 },
   memoText: { fontSize: 15, lineHeight: 21 },
   reactionBar: {
     flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: 20,
@@ -314,7 +457,9 @@ const styles = StyleSheet.create({
     gap: 6,
     alignSelf: 'flex-start',
   },
-  reactionOption: { paddingHorizontal: 4 },
+  reactionOption: { paddingHorizontal: 3 },
+  actionSep: { width: 1, height: 16, marginHorizontal: 2 },
+  replyActionBtn: { paddingHorizontal: 4 },
   bubbleFooter: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 5 },
   memoTime: { fontSize: 11, fontWeight: '500' },
   reactionBadge: {
@@ -327,19 +472,47 @@ const styles = StyleSheet.create({
   },
   reactionEmoji: { fontSize: 12 },
   reactionCount: { fontSize: 11, fontWeight: '700' },
+  footerWrap: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    borderTopWidth: 1,
+  },
+  composerBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 12,
+    marginBottom: 8,
+    gap: 8,
+  },
+  composerBannerText: { fontSize: 12, fontWeight: '600', flex: 1 },
+  attachmentPreviewRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginBottom: 8,
+  },
+  attachmentThumb: { width: 64, height: 64, borderRadius: 12 },
+  removeAttachBtn: { marginLeft: -10, marginTop: -6 },
   footer: {
     flexDirection: 'row',
     alignItems: 'flex-end',
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    borderTopWidth: 1,
+    gap: 8,
+  },
+  attachBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   inputContainer: {
     flex: 1,
     borderRadius: 22,
     borderWidth: 1,
     paddingHorizontal: 14,
-    marginRight: 10,
     minHeight: 44,
     justifyContent: 'center',
   },
@@ -351,4 +524,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  previewOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.92)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
+  },
+  previewFull: { width: '100%', height: '85%' },
 });

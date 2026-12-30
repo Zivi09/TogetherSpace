@@ -15,6 +15,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons, Feather } from '@expo/vector-icons';
 import { useTheme } from '../theme/ThemeContext';
 import { GlassSurface } from './GlassSurface';
+import { hapticLight, hapticSelection } from '../lib/haptics';
+import { getLastSeenMemoAt } from '../lib/unreadMemos';
+import { LOCAL_GUEST_ID } from '../lib/storage';
 import { useAuthStore } from '../stores/authStore';
 import { useNotesStore } from '../stores/notesStore';
 import { useTodosStore } from '../stores/todosStore';
@@ -45,6 +48,25 @@ export function CustomTabBar({ state, descriptors, navigation }: any) {
   const [searchSheetVisible, setSearchSheetVisible] = useState(false);
   const [quickAddVisible, setQuickAddVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [hasUnreadMemos, setHasUnreadMemos] = useState(false);
+
+  const currentUserId = user?.id || LOCAL_GUEST_ID;
+
+  useEffect(() => {
+    let active = true;
+    const latest = memos[memos.length - 1];
+    if (!latest || latest.authorId === currentUserId) {
+      setHasUnreadMemos(false);
+      return;
+    }
+    getLastSeenMemoAt(activeSpaceId).then((lastSeen) => {
+      if (!active) return;
+      setHasUnreadMemos(!lastSeen || latest.created > lastSeen);
+    });
+    return () => {
+      active = false;
+    };
+  }, [memos, activeSpaceId, currentUserId]);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -59,6 +81,7 @@ export function CustomTabBar({ state, descriptors, navigation }: any) {
   const currentRouteName = state.routes[state.index]?.name || 'Home';
 
   const handleContextualAdd = () => {
+    hapticLight();
     if (currentRouteName === 'Notes') {
       navigation.navigate('NoteDetail', {});
     } else if (currentRouteName === 'ToDo') {
@@ -168,6 +191,7 @@ export function CustomTabBar({ state, descriptors, navigation }: any) {
             const isFocused = state.index === index;
 
             const onPress = () => {
+              hapticSelection();
               const event = navigation.emit({
                 type: 'tabPress',
                 target: route.key,
@@ -203,11 +227,26 @@ export function CustomTabBar({ state, descriptors, navigation }: any) {
                     isFocused && { backgroundColor: colors.primaryLight },
                   ]}
                 >
-                  <Ionicons
-                    name={iconName}
-                    size={20}
-                    color={isFocused ? colors.primary : colors.textSecondary}
-                  />
+                  <View>
+                    <Ionicons
+                      name={iconName}
+                      size={20}
+                      color={isFocused ? colors.primary : colors.textSecondary}
+                    />
+                    {route.name === 'Memos' && hasUnreadMemos && !isFocused && (
+                      <View
+                        style={{
+                          position: 'absolute',
+                          top: -1,
+                          right: -4,
+                          width: 7,
+                          height: 7,
+                          borderRadius: 4,
+                          backgroundColor: colors.primary,
+                        }}
+                      />
+                    )}
+                  </View>
                   <Text
                     style={[
                       styles.label,
@@ -276,6 +315,7 @@ export function CustomTabBar({ state, descriptors, navigation }: any) {
             <ScrollView style={{ maxHeight: 280 }} showsVerticalScrollIndicator={false}>
               <Pressable
                 onPress={() => {
+                  hapticSelection();
                   setActiveSpace(null);
                   setSpaceSheetVisible(false);
                 }}
@@ -306,6 +346,7 @@ export function CustomTabBar({ state, descriptors, navigation }: any) {
                 <Pressable
                   key={s.id}
                   onPress={() => {
+                    hapticSelection();
                     setActiveSpace(s.id);
                     setSpaceSheetVisible(false);
                   }}

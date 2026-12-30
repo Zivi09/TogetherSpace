@@ -14,13 +14,20 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import RNDatePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { useTheme } from '../theme/ThemeContext';
 import { AmbientBackdrop, Input, Button, LoadingSpinner, EmptyState, GlassSurface } from '../components';
+import { hapticSelection, hapticSuccess } from '../lib/haptics';
 import { useAuthStore } from '../stores/authStore';
 import { useTodosStore } from '../stores/todosStore';
 import { PRIORITIES } from '../config/constants';
 import { LOCAL_GUEST_ID } from '../lib/storage';
-import type { Todo } from '../types';
+import type { RecurrenceType, Todo } from '../types';
 
 type FilterType = 'All' | 'Mine' | 'High' | 'Completed';
+const RECURRENCE_OPTIONS: { value: RecurrenceType; label: string }[] = [
+  { value: 'none', label: 'Once' },
+  { value: 'daily', label: 'Daily' },
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'monthly', label: 'Monthly' },
+];
 
 function formatIsoDate(d: Date): string {
   const y = d.getFullYear();
@@ -37,7 +44,7 @@ export function ToDoScreen({ route }: any) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
 
-  const { user, activeSpaceId } = useAuthStore();
+  const { user, space, activeSpaceId } = useAuthStore();
   const { todos, loading, fetchTodos, addTodo, updateTodo, deleteTodo, subscribe } =
     useTodosStore();
 
@@ -47,6 +54,8 @@ export function ToDoScreen({ route }: any) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<'Low' | 'Medium' | 'High'>('Medium');
+  const [recurrence, setRecurrence] = useState<RecurrenceType>('none');
+  const [assignedTo, setAssignedTo] = useState<string[]>([]);
   const [dueDate, setDueDate] = useState('');
   const [dueTime, setDueTime] = useState('');
   const [showDatePicker, setShowDatePicker] = useState(false);
@@ -72,6 +81,8 @@ export function ToDoScreen({ route }: any) {
     setTitle('');
     setDescription('');
     setPriority('Medium');
+    setRecurrence('none');
+    setAssignedTo([]);
     setDueDate('');
     setDueTime('');
     setShowDatePicker(false);
@@ -84,6 +95,8 @@ export function ToDoScreen({ route }: any) {
     setTitle(t.title);
     setDescription(t.description || '');
     setPriority(t.priority || 'Medium');
+    setRecurrence(t.recurrence || 'none');
+    setAssignedTo(t.assignedTo || []);
     setDueDate(t.dueDate || '');
     setDueTime(t.dueTime || '');
     setShowDatePicker(false);
@@ -92,11 +105,21 @@ export function ToDoScreen({ route }: any) {
   };
 
   const currentUserId = user?.id || LOCAL_GUEST_ID;
+  const members = space?.members || [];
+
+  const toggleAssignee = (uid: string) => {
+    hapticSelection();
+    setAssignedTo((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+  };
 
   const filteredTodos = todos.filter((t) => {
     if (filter === 'Completed') return t.completed;
     if (t.completed) return false;
-    if (filter === 'Mine') return t.authorId === currentUserId;
+    if (filter === 'Mine') {
+      return t.authorId === currentUserId || (t.assignedTo || []).includes(currentUserId);
+    }
     if (filter === 'High') return t.priority === 'High';
     return true;
   });
@@ -107,6 +130,7 @@ export function ToDoScreen({ route }: any) {
   const progress = totalTasks > 0 ? doneTasks / totalTasks : 0;
 
   const toggleComplete = async (t: Todo) => {
+    hapticSuccess();
     await updateTodo(t.id, {
       completed: !t.completed,
       completedBy: !t.completed ? currentUserId : null,
@@ -126,6 +150,8 @@ export function ToDoScreen({ route }: any) {
           title: title.trim(),
           description: description.trim() || undefined,
           priority,
+          recurrence,
+          assignedTo,
           dueDate: dueDate.trim() || undefined,
           dueTime: dueTime.trim() || undefined,
           reminderTime: dueTime.trim() || undefined,
@@ -136,6 +162,8 @@ export function ToDoScreen({ route }: any) {
           title: title.trim(),
           description: description.trim() || undefined,
           priority,
+          recurrence,
+          assignedTo,
           dueDate: dueDate.trim() || undefined,
           dueTime: dueTime.trim() || undefined,
           reminderTime: dueTime.trim() || undefined,
@@ -143,6 +171,7 @@ export function ToDoScreen({ route }: any) {
           authorId: currentUserId,
         });
       }
+      hapticSuccess();
       setModalVisible(false);
     } finally {
       setSaving(false);
@@ -160,6 +189,7 @@ export function ToDoScreen({ route }: any) {
   };
 
   const setQuickDate = (daysFromNow: number) => {
+    hapticSelection();
     const d = new Date();
     d.setDate(d.getDate() + daysFromNow);
     setDueDate(formatIsoDate(d));
@@ -169,6 +199,10 @@ export function ToDoScreen({ route }: any) {
     const authorName =
       item.author?.name?.split(' ')[0] ||
       (item.authorId === currentUserId ? user?.name?.split(' ')[0] || 'You' : 'Member');
+
+    const assigneeNames = (item.assignedTo || [])
+      .map((id) => members.find((m) => m.id === id)?.name?.split(' ')[0])
+      .filter(Boolean);
 
     return (
       <View
@@ -208,7 +242,9 @@ export function ToDoScreen({ route }: any) {
               </Text>
             ) : null}
             <View style={styles.taskMeta}>
-              <Text style={[styles.metaText, { color: colors.textSecondary }]}>{authorName}</Text>
+              <Text style={[styles.metaText, { color: colors.textSecondary }]}>
+                {assigneeNames.length > 0 ? `→ ${assigneeNames.join(', ')}` : authorName}
+              </Text>
               {item.dueDate ? (
                 <View style={styles.metaRow}>
                   <Feather name="bell" size={11} color={colors.primary} style={styles.metaIcon} />
@@ -217,6 +253,11 @@ export function ToDoScreen({ route }: any) {
                     {item.dueTime ? ` · ${item.dueTime}` : ''}
                   </Text>
                 </View>
+              ) : null}
+              {item.recurrence && item.recurrence !== 'none' ? (
+                <Text style={[styles.metaText, { color: colors.sage }]}>
+                  ↻ {item.recurrence}
+                </Text>
               ) : null}
             </View>
           </Pressable>
@@ -275,7 +316,10 @@ export function ToDoScreen({ route }: any) {
           {(['All', 'Mine', 'High', 'Completed'] as FilterType[]).map((f) => (
             <Pressable
               key={f}
-              onPress={() => setFilter(f)}
+              onPress={() => {
+                hapticSelection();
+                setFilter(f);
+              }}
               style={[
                 styles.chip,
                 {
@@ -300,7 +344,7 @@ export function ToDoScreen({ route }: any) {
           <EmptyState
             emoji="🌿"
             title="No reminders here"
-            subtitle="Add a task or reminder with an optional date and time."
+            subtitle="Add a task or reminder with optional repeat and assignee."
             actionLabel="Add Reminder"
             onAction={openCreateModal}
           />
@@ -333,137 +377,214 @@ export function ToDoScreen({ route }: any) {
             ]}
           >
             <View style={styles.sheetHandle} />
-            <View style={styles.modalHeaderRow}>
-              <Text style={[styles.modalTitle, { color: colors.text }]}>
-                {editingTodo ? 'Edit Reminder' : 'New Reminder'}
-              </Text>
-              {editingTodo && (
-                <Pressable
-                  onPress={() => {
-                    Alert.alert('Delete reminder', 'Remove this reminder?', [
-                      { text: 'Cancel', style: 'cancel' },
-                      {
-                        text: 'Delete',
-                        style: 'destructive',
-                        onPress: async () => {
-                          await deleteTodo(editingTodo.id);
-                          setModalVisible(false);
-                        },
-                      },
-                    ]);
-                  }}
-                >
-                  <Text style={{ color: colors.error, fontWeight: '700' }}>Delete</Text>
-                </Pressable>
-              )}
-            </View>
-
-            <Input value={title} onChangeText={setTitle} placeholder="What needs to be done?" />
-            <Input
-              value={description}
-              onChangeText={setDescription}
-              placeholder="Notes (optional)"
-            />
-
-            <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>PRIORITY</Text>
-            <View style={styles.priorityRow}>
-              {PRIORITIES.map((p) => (
-                <Pressable
-                  key={p}
-                  onPress={() => setPriority(p)}
-                  style={[
-                    styles.priorityBtn,
-                    {
-                      backgroundColor:
-                        priority === p ? colors.primary : colors.surfaceVariant,
-                    },
-                  ]}
-                >
-                  <Text style={{ color: priority === p ? '#fff' : colors.text, fontWeight: '700' }}>
-                    {p}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
-            <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-              REMINDER DATE & TIME
-            </Text>
-            <View style={styles.quickDateRow}>
-              <Pressable
-                onPress={() => setQuickDate(0)}
-                style={[styles.quickDateChip, { backgroundColor: colors.surfaceVariant }]}
-              >
-                <Text style={{ color: colors.text, fontWeight: '600', fontSize: 12 }}>Today</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setQuickDate(1)}
-                style={[styles.quickDateChip, { backgroundColor: colors.surfaceVariant }]}
-              >
-                <Text style={{ color: colors.text, fontWeight: '600', fontSize: 12 }}>
-                  Tomorrow
+            <ScrollView style={{ maxHeight: 540 }} showsVerticalScrollIndicator={false}>
+              <View style={styles.modalHeaderRow}>
+                <Text style={[styles.modalTitle, { color: colors.text }]}>
+                  {editingTodo ? 'Edit Reminder' : 'New Reminder'}
                 </Text>
-              </Pressable>
-              {Platform.OS !== 'web' && (
+                {editingTodo && (
+                  <Pressable
+                    onPress={() => {
+                      Alert.alert('Delete reminder', 'Remove this reminder?', [
+                        { text: 'Cancel', style: 'cancel' },
+                        {
+                          text: 'Delete',
+                          style: 'destructive',
+                          onPress: async () => {
+                            await deleteTodo(editingTodo.id);
+                            setModalVisible(false);
+                          },
+                        },
+                      ]);
+                    }}
+                  >
+                    <Text style={{ color: colors.error, fontWeight: '700' }}>Delete</Text>
+                  </Pressable>
+                )}
+              </View>
+
+              <Input value={title} onChangeText={setTitle} placeholder="What needs to be done?" />
+              <Input
+                value={description}
+                onChangeText={setDescription}
+                placeholder="Notes (optional)"
+              />
+
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>PRIORITY</Text>
+              <View style={styles.priorityRow}>
+                {PRIORITIES.map((p) => (
+                  <Pressable
+                    key={p}
+                    onPress={() => {
+                      hapticSelection();
+                      setPriority(p);
+                    }}
+                    style={[
+                      styles.priorityBtn,
+                      {
+                        backgroundColor:
+                          priority === p ? colors.primary : colors.surfaceVariant,
+                      },
+                    ]}
+                  >
+                    <Text style={{ color: priority === p ? '#fff' : colors.text, fontWeight: '700' }}>
+                      {p}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>REPEAT</Text>
+              <View style={styles.priorityRow}>
+                {RECURRENCE_OPTIONS.map((opt) => (
+                  <Pressable
+                    key={opt.value}
+                    onPress={() => {
+                      hapticSelection();
+                      setRecurrence(opt.value);
+                    }}
+                    style={[
+                      styles.priorityBtn,
+                      {
+                        backgroundColor:
+                          recurrence === opt.value ? colors.sage : colors.surfaceVariant,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        color: recurrence === opt.value ? '#fff' : colors.text,
+                        fontWeight: '700',
+                        fontSize: 12,
+                      }}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+
+              {members.length > 0 && (
                 <>
-                  <Pressable
-                    onPress={() => setShowDatePicker(true)}
-                    style={[styles.quickDateChip, { backgroundColor: colors.surfaceVariant }]}
+                  <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+                    ASSIGN TO MEMBER
+                  </Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={{ marginBottom: 14 }}
                   >
-                    <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12 }}>
-                      {dueDate || 'Pick Date'}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setShowTimePicker(true)}
-                    style={[styles.quickDateChip, { backgroundColor: colors.surfaceVariant }]}
-                  >
-                    <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12 }}>
-                      {dueTime || 'Pick Time'}
-                    </Text>
-                  </Pressable>
+                    {members.map((m) => {
+                      const selected = assignedTo.includes(m.id);
+                      return (
+                        <Pressable
+                          key={m.id}
+                          onPress={() => toggleAssignee(m.id)}
+                          style={[
+                            styles.quickDateChip,
+                            {
+                              backgroundColor: selected ? colors.primary : colors.surfaceVariant,
+                              marginRight: 8,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={{
+                              color: selected ? '#fff' : colors.text,
+                              fontWeight: '700',
+                              fontSize: 12,
+                            }}
+                          >
+                            {m.name || m.email}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
                 </>
               )}
-              {(dueDate || dueTime) && (
+
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
+                REMINDER DATE & TIME
+              </Text>
+              <View style={styles.quickDateRow}>
                 <Pressable
-                  onPress={() => {
-                    setDueDate('');
-                    setDueTime('');
-                  }}
+                  onPress={() => setQuickDate(0)}
                   style={[styles.quickDateChip, { backgroundColor: colors.surfaceVariant }]}
                 >
-                  <Text style={{ color: colors.error, fontWeight: '600', fontSize: 12 }}>Clear</Text>
+                  <Text style={{ color: colors.text, fontWeight: '600', fontSize: 12 }}>Today</Text>
                 </Pressable>
+                <Pressable
+                  onPress={() => setQuickDate(1)}
+                  style={[styles.quickDateChip, { backgroundColor: colors.surfaceVariant }]}
+                >
+                  <Text style={{ color: colors.text, fontWeight: '600', fontSize: 12 }}>
+                    Tomorrow
+                  </Text>
+                </Pressable>
+                {Platform.OS !== 'web' && (
+                  <>
+                    <Pressable
+                      onPress={() => setShowDatePicker(true)}
+                      style={[styles.quickDateChip, { backgroundColor: colors.surfaceVariant }]}
+                    >
+                      <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12 }}>
+                        {dueDate || 'Pick Date'}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setShowTimePicker(true)}
+                      style={[styles.quickDateChip, { backgroundColor: colors.surfaceVariant }]}
+                    >
+                      <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 12 }}>
+                        {dueTime || 'Pick Time'}
+                      </Text>
+                    </Pressable>
+                  </>
+                )}
+                {(dueDate || dueTime) && (
+                  <Pressable
+                    onPress={() => {
+                      setDueDate('');
+                      setDueTime('');
+                    }}
+                    style={[styles.quickDateChip, { backgroundColor: colors.surfaceVariant }]}
+                  >
+                    <Text style={{ color: colors.error, fontWeight: '600', fontSize: 12 }}>
+                      Clear
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+
+              <View style={styles.dateInputRow}>
+                <View style={{ flex: 1 }}>
+                  <Input value={dueDate} onChangeText={setDueDate} placeholder="YYYY-MM-DD" />
+                </View>
+                <View style={{ width: 10 }} />
+                <View style={{ flex: 1 }}>
+                  <Input value={dueTime} onChangeText={setDueTime} placeholder="HH:MM (24h)" />
+                </View>
+              </View>
+
+              {showDatePicker && Platform.OS !== 'web' && (
+                <RNDatePicker
+                  value={dueDate ? new Date(dueDate) : new Date()}
+                  mode="date"
+                  display="default"
+                  onChange={onDateChange}
+                />
               )}
-            </View>
 
-            <View style={styles.dateInputRow}>
-              <View style={{ flex: 1 }}>
-                <Input value={dueDate} onChangeText={setDueDate} placeholder="YYYY-MM-DD" />
-              </View>
-              <View style={{ width: 10 }} />
-              <View style={{ flex: 1 }}>
-                <Input value={dueTime} onChangeText={setDueTime} placeholder="HH:MM (24h)" />
-              </View>
-            </View>
-
-            {showDatePicker && Platform.OS !== 'web' && (
-              <RNDatePicker
-                value={dueDate ? new Date(dueDate) : new Date()}
-                mode="date"
-                display="default"
-                onChange={onDateChange}
-              />
-            )}
-
-            {showTimePicker && Platform.OS !== 'web' && (
-              <RNDatePicker
-                value={new Date()}
-                mode="time"
-                display="default"
-                onChange={onTimeChange}
-              />
-            )}
+              {showTimePicker && Platform.OS !== 'web' && (
+                <RNDatePicker
+                  value={new Date()}
+                  mode="time"
+                  display="default"
+                  onChange={onTimeChange}
+                />
+              )}
+            </ScrollView>
 
             <View style={styles.modalActions}>
               <Button
@@ -528,7 +649,7 @@ const styles = StyleSheet.create({
   taskContent: { flex: 1 },
   taskTitle: { fontSize: 15, fontWeight: '600', marginBottom: 2 },
   taskDesc: { fontSize: 13, marginBottom: 4 },
-  taskMeta: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  taskMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 },
   metaRow: { flexDirection: 'row', alignItems: 'center' },
   metaIcon: { marginRight: 4 },
   metaText: { fontSize: 12, fontWeight: '500' },

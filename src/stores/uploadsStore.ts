@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { supabase } from '../lib/supabase';
 import { cacheKey, generateUUID, LOCAL_GUEST_ID, readJson, writeJson } from '../lib/storage';
+import { persistOfflineImage } from '../lib/mediaStorage';
 import { enqueueSync, flushSyncQueue, getSyncQueue, uploadFileToSupabase } from '../lib/syncQueue';
 import type { Upload } from '../types';
 
@@ -133,10 +134,12 @@ export const useUploadsStore = create<UploadsState>((set, get) => ({
     const authorId = session?.user?.id || data.authorId || LOCAL_GUEST_ID;
     const spaceId = data.spaceId || null;
 
+    const persistentUri = await persistOfflineImage(file.uri, 'uploads');
+
     const localUpload: Upload = {
       id: generateUUID(),
       spaceId,
-      imageUrl: file.uri,
+      imageUrl: persistentUri,
       title: data.title?.trim() || 'Memory',
       description: data.description,
       category: data.category || 'Other',
@@ -156,9 +159,10 @@ export const useUploadsStore = create<UploadsState>((set, get) => ({
     }
 
     const row = toDbUpload(localUpload);
+    const persistedFile = { ...file, uri: persistentUri };
     try {
       row.image_url = await uploadFileToSupabase(session.user.id, {
-        ...file,
+        ...persistedFile,
         bucket: 'uploads',
       });
 
@@ -182,7 +186,7 @@ export const useUploadsStore = create<UploadsState>((set, get) => ({
         action: 'upsert',
         spaceId,
         payload: row,
-        localFile: { ...file, bucket: 'uploads' },
+        localFile: { ...persistedFile, bucket: 'uploads' },
         queuedAt: now,
       });
       return localUpload;

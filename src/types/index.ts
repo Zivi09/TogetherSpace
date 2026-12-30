@@ -2,6 +2,14 @@ export type ThemeMode = 'light' | 'dark';
 
 export type SpaceType = 'Couple' | 'Family' | 'Friends' | 'Work' | 'Other';
 
+export type RecurrenceType = 'none' | 'daily' | 'weekly' | 'monthly';
+
+export interface NoteChecklistItem {
+  id: string;
+  text: string;
+  checked: boolean;
+}
+
 export interface User {
   id: string;
   email: string;
@@ -27,11 +35,14 @@ export interface Note {
   spaceId: string | null;
   title: string;
   content: string;
+  checklist?: NoteChecklistItem[];
   category?: string;
+  folder?: string;
   emoji?: string;
   authorId: string;
   lastEditedBy?: string | null;
   isPinned: boolean;
+  isLocked?: boolean;
   created: string;
   updated: string;
   author?: User;
@@ -48,6 +59,7 @@ export interface Todo {
   dueDate?: string;
   dueTime?: string;
   reminderTime?: string;
+  recurrence?: RecurrenceType;
   priority: 'Low' | 'Medium' | 'High';
   category?: string;
   assignedTo?: string[];
@@ -65,6 +77,8 @@ export interface Memo {
   id: string;
   spaceId: string | null;
   content: string;
+  imageUrl?: string;
+  replyToId?: string | null;
   authorId: string;
   reactions?: Record<string, string>;
   created: string;

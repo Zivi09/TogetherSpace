@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { supabase } from '../lib/supabase';
 import { cacheKey, generateUUID, LOCAL_GUEST_ID, readJson, writeJson } from '../lib/storage';
 import { enqueueSync, flushSyncQueue, getSyncQueue } from '../lib/syncQueue';
-import type { Note } from '../types';
+import type { Note, NoteChecklistItem } from '../types';
 
 interface NotesState {
   notes: Note[];
@@ -15,17 +15,29 @@ interface NotesState {
   subscribe: (spaceId: string | null, onUpdate?: (note: Note) => void) => () => void;
 }
 
+function normalizeChecklist(raw: any): NoteChecklistItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item) => ({
+    id: String(item.id || generateUUID()),
+    text: String(item.text || ''),
+    checked: Boolean(item.checked),
+  }));
+}
+
 function mapDbNote(n: any): Note {
   return {
     id: n.id,
     spaceId: n.space_id ?? null,
     title: n.title,
     content: n.content || '',
+    checklist: normalizeChecklist(n.checklist),
     category: n.category || 'Personal',
+    folder: n.folder || undefined,
     emoji: n.emoji || undefined,
     authorId: n.author_id,
     lastEditedBy: n.last_edited_by ?? null,
     isPinned: Boolean(n.is_pinned),
+    isLocked: Boolean(n.is_locked),
     created: n.created_at,
     updated: n.updated_at || n.created_at,
     author: n.author
@@ -58,9 +70,12 @@ function toDbNote(n: Note) {
     author_id: n.authorId,
     title: n.title,
     content: n.content || '',
+    checklist: n.checklist || [],
     category: n.category || 'Personal',
+    folder: n.folder || null,
     emoji: n.emoji || null,
     is_pinned: Boolean(n.isPinned),
+    is_locked: Boolean(n.isLocked),
     last_edited_by: n.lastEditedBy || null,
   };
 }
@@ -115,7 +130,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       let list = (data || []).map(mapDbNote).filter((n) => !pendingDeleteIds.has(n.id));
       const cachedMap = new Map(cached.map((c) => [c.id, c]));
 
-      pendingUpserts.forEach((op, id) => {
+      pendingUpserts.forEach((_, id) => {
         const localItem = cachedMap.get(id);
         if (localItem) {
           list = [localItem, ...list.filter((item) => item.id !== id)];
@@ -146,11 +161,14 @@ export const useNotesStore = create<NotesState>((set, get) => ({
       spaceId,
       title: data.title?.trim() || 'Untitled',
       content: data.content || '',
+      checklist: normalizeChecklist(data.checklist),
       category: data.category || 'Personal',
+      folder: data.folder?.trim() || undefined,
       emoji: data.emoji,
       authorId,
       lastEditedBy: authorId,
       isPinned: Boolean(data.isPinned),
+      isLocked: Boolean(data.isLocked),
       created: now,
       updated: now,
       pendingSync: Boolean(session?.user),
@@ -205,6 +223,7 @@ export const useNotesStore = create<NotesState>((set, get) => ({
     const updatedLocal: Note = {
       ...existing,
       ...data,
+      checklist: data.checklist ? normalizeChecklist(data.checklist) : existing.checklist || [],
       lastEditedBy: editorId,
       updated: now,
       pendingSync: Boolean(session?.user),
@@ -223,9 +242,12 @@ export const useNotesStore = create<NotesState>((set, get) => ({
         .update({
           title: row.title,
           content: row.content,
+          checklist: row.checklist,
           category: row.category,
+          folder: row.folder,
           emoji: row.emoji,
           is_pinned: row.is_pinned,
+          is_locked: row.is_locked,
           last_edited_by: editorId,
           updated_at: now,
         })

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { supabase } from '../lib/supabase';
 import { cacheKey, generateUUID, LOCAL_GUEST_ID, readJson, writeJson } from '../lib/storage';
+import { persistOfflineImage } from '../lib/mediaStorage';
 import { enqueueSync, flushSyncQueue, getSyncQueue, uploadFileToSupabase } from '../lib/syncQueue';
 import type { ShoppingItem } from '../types';
 
@@ -137,6 +138,8 @@ export const useShoppingStore = create<ShoppingState>((set, get) => ({
     const authorId = session?.user?.id || data.authorId || LOCAL_GUEST_ID;
     const spaceId = data.spaceId || null;
 
+    const persistentUri = file ? await persistOfflineImage(file.uri, 'shopping') : data.imageUrl;
+
     const localItem: ShoppingItem = {
       id: generateUUID(),
       spaceId,
@@ -144,7 +147,7 @@ export const useShoppingStore = create<ShoppingState>((set, get) => ({
       quantity: data.quantity ?? 1,
       unit: data.unit || 'pcs',
       checked: Boolean(data.checked),
-      imageUrl: file?.uri || data.imageUrl,
+      imageUrl: persistentUri,
       notes: data.notes,
       category: data.category || 'Other',
       authorId,

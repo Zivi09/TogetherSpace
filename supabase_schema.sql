@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS public.users (
   name TEXT,
   email TEXT NOT NULL,
   avatar_url TEXT,
+  expo_push_token TEXT,
   space_id UUID, -- Current active space (NULL = Personal Space)
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
@@ -50,9 +51,12 @@ CREATE TABLE IF NOT EXISTS public.notes (
   author_id UUID REFERENCES public.users(id) ON DELETE CASCADE NOT NULL,
   title TEXT NOT NULL,
   content TEXT NOT NULL DEFAULT '',
+  checklist JSONB DEFAULT '[]'::jsonb,
   category TEXT DEFAULT 'Personal',
+  folder TEXT,
   emoji TEXT,
   is_pinned BOOLEAN DEFAULT FALSE,
+  is_locked BOOLEAN DEFAULT FALSE,
   last_edited_by UUID REFERENCES public.users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
@@ -68,6 +72,7 @@ CREATE TABLE IF NOT EXISTS public.todos (
   due_date TEXT,
   due_time TEXT,
   reminder_time TEXT,
+  recurrence TEXT DEFAULT 'none' CHECK (recurrence IN ('none', 'daily', 'weekly', 'monthly')),
   priority TEXT DEFAULT 'Medium' CHECK (priority IN ('Low', 'Medium', 'High')),
   category TEXT,
   assigned_to UUID[],
@@ -81,7 +86,9 @@ CREATE TABLE IF NOT EXISTS public.memos (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
   space_id UUID REFERENCES public.spaces(id) ON DELETE CASCADE,
   author_id UUID REFERENCES public.users(id) ON DELETE CASCADE NOT NULL,
-  content TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  image_url TEXT,
+  reply_to_id UUID REFERENCES public.memos(id) ON DELETE SET NULL,
   reactions JSONB DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -131,8 +138,15 @@ CREATE TABLE IF NOT EXISTS public.uploads (
 );
 
 -- Additive migrations for existing installations
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS expo_push_token TEXT;
 ALTER TABLE public.notes ADD COLUMN IF NOT EXISTS emoji TEXT;
+ALTER TABLE public.notes ADD COLUMN IF NOT EXISTS folder TEXT;
+ALTER TABLE public.notes ADD COLUMN IF NOT EXISTS is_locked BOOLEAN DEFAULT FALSE;
+ALTER TABLE public.notes ADD COLUMN IF NOT EXISTS checklist JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE public.todos ADD COLUMN IF NOT EXISTS reminder_time TEXT;
+ALTER TABLE public.todos ADD COLUMN IF NOT EXISTS recurrence TEXT DEFAULT 'none';
+ALTER TABLE public.memos ADD COLUMN IF NOT EXISTS image_url TEXT;
+ALTER TABLE public.memos ADD COLUMN IF NOT EXISTS reply_to_id UUID REFERENCES public.memos(id) ON DELETE SET NULL;
 ALTER TABLE public.shopping_items ADD COLUMN IF NOT EXISTS unit TEXT DEFAULT 'pcs';
 ALTER TABLE public.shopping_items ADD COLUMN IF NOT EXISTS image_url TEXT;
 ALTER TABLE public.wishlist_items ADD COLUMN IF NOT EXISTS purchased BOOLEAN DEFAULT FALSE;
@@ -200,6 +214,32 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
 
+-- Allow space owner to regenerate 6-digit invite code
+CREATE OR REPLACE FUNCTION public.regenerate_space_invite_code(target_space_id UUID)
+RETURNS TEXT AS $$
+DECLARE
+  new_code TEXT;
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'Authentication required';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.spaces WHERE id = target_space_id AND owner_id = auth.uid()
+  ) THEN
+    RAISE EXCEPTION 'Only space owners can regenerate the invite code';
+  END IF;
+
+  new_code := LPAD(FLOOR(100000 + RANDOM() * 900000)::INT::TEXT, 6, '0');
+
+  UPDATE public.spaces
+  SET invite_code = new_code
+  WHERE id = target_space_id;
+
+  RETURN new_code;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
 -- 5. Enable Row Level Security (RLS)
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.spaces ENABLE ROW LEVEL SECURITY;
@@ -211,7 +251,6 @@ ALTER TABLE public.shopping_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.wishlist_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.uploads ENABLE ROW LEVEL SECURITY;
 
--- Drop and recreate policies cleanly so script is re-runnable
 DROP POLICY IF EXISTS "Users can view their own profile and their space mates" ON public.users;
 DROP POLICY IF EXISTS "Users can insert their own profile" ON public.users;
 DROP POLICY IF EXISTS "Users can update their own profile" ON public.users;
@@ -385,24 +424,26 @@ CREATE TRIGGER update_wishlist_updated_at BEFORE UPDATE ON public.wishlist_items
 DROP TRIGGER IF EXISTS update_uploads_updated_at ON public.uploads;
 CREATE TRIGGER update_uploads_updated_at BEFORE UPDATE ON public.uploads FOR EACH ROW EXECUTE PROCEDURE public.update_updated_at_column();
 
--- 7. Storage Buckets & Policies
+-- 7. Storage Buckets & Policies (Private buckets with signed URLs)
 INSERT INTO storage.buckets (id, name, public)
 VALUES
-  ('uploads', 'uploads', true),
-  ('shopping', 'shopping', true),
-  ('wishlist', 'wishlist', true),
-  ('avatars', 'avatars', true)
-ON CONFLICT (id) DO NOTHING;
+  ('uploads', 'uploads', false),
+  ('memos', 'memos', false),
+  ('shopping', 'shopping', false),
+  ('wishlist', 'wishlist', false),
+  ('avatars', 'avatars', false)
+ON CONFLICT (id) DO UPDATE SET public = false;
 
 DROP POLICY IF EXISTS "Public read media buckets" ON storage.objects;
-CREATE POLICY "Public read media buckets"
+DROP POLICY IF EXISTS "Authenticated read media buckets" ON storage.objects;
+CREATE POLICY "Authenticated read media buckets"
   ON storage.objects FOR SELECT
-  USING (bucket_id IN ('uploads', 'shopping', 'wishlist', 'avatars'));
+  USING (auth.role() = 'authenticated' AND bucket_id IN ('uploads', 'memos', 'shopping', 'wishlist', 'avatars'));
 
 DROP POLICY IF EXISTS "Authenticated users upload media" ON storage.objects;
 CREATE POLICY "Authenticated users upload media"
   ON storage.objects FOR INSERT
-  WITH CHECK (auth.role() = 'authenticated' AND bucket_id IN ('uploads', 'shopping', 'wishlist', 'avatars'));
+  WITH CHECK (auth.role() = 'authenticated' AND bucket_id IN ('uploads', 'memos', 'shopping', 'wishlist', 'avatars'));
 
 DROP POLICY IF EXISTS "Users delete own media" ON storage.objects;
 CREATE POLICY "Users delete own media"

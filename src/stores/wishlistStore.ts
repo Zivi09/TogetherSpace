@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { supabase } from '../lib/supabase';
 import { cacheKey, generateUUID, LOCAL_GUEST_ID, readJson, writeJson } from '../lib/storage';
+import { persistOfflineImage } from '../lib/mediaStorage';
 import { enqueueSync, flushSyncQueue, getSyncQueue, uploadFileToSupabase } from '../lib/syncQueue';
 import type { WishlistItem } from '../types';
 
@@ -139,11 +140,13 @@ export const useWishlistStore = create<WishlistState>((set, get) => ({
     const authorId = session?.user?.id || data.authorId || LOCAL_GUEST_ID;
     const spaceId = data.spaceId || null;
 
+    const persistentUri = file ? await persistOfflineImage(file.uri, 'wishlist') : data.imageUrl;
+
     const localItem: WishlistItem = {
       id: generateUUID(),
       spaceId,
       title: data.title?.trim() || 'Wishlist Item',
-      imageUrl: file?.uri || data.imageUrl,
+      imageUrl: persistentUri,
       price: data.price,
       url: data.url,
       description: data.description,
