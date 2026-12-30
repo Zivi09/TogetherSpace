@@ -327,6 +327,21 @@
   box-shadow: var(--shadow-lg);
 }
 
+@keyframes tourFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.tour-card {
+  animation: tourFadeIn 0.2s ease-out;
+}
+
 /* Tablet & Mobile responsiveness */
 @media (max-width: 960px) {
   .grid-4 {

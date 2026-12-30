@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   CheckSquare,
+  Compass,
   FileText,
   Home,
   Image as ImageIcon,
@@ -17,6 +18,7 @@ import {
 import { AppProvider, useApp } from './context/AppContext';
 import { NavTab } from './types';
 import { SearchModal } from './components/SearchModal';
+import { ProductTour } from './components/ProductTour';
 import { HomeView } from './views/HomeView';
 import { NotesView } from './views/NotesView';
 import { TasksView } from './views/TasksView';
@@ -40,6 +42,18 @@ const Shell: React.FC = () => {
   const [tab, setTab] = useState<NavTab>('home');
   const [searchOpen, setSearchOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [tourRun, setTourRun] = useState(() => localStorage.getItem('togetherspace_tour_seen') !== '1');
+
+  const startTour = () => {
+    setTab('home');
+    setSidebarOpen(false);
+    setTourRun(true);
+  };
+
+  const finishTour = () => {
+    localStorage.setItem('togetherspace_tour_seen', '1');
+    setTourRun(false);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -72,7 +86,7 @@ const Shell: React.FC = () => {
         </div>
 
         {/* Space Switcher */}
-        <div className="space-switcher">
+        <div className="space-switcher" data-tour="spaces">
           <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', padding: '4px 10px 6px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
             Spaces
           </div>
@@ -103,6 +117,7 @@ const Shell: React.FC = () => {
           {NAV_ITEMS.map((item) => (
             <button
               key={item.id}
+              data-tour={item.id === 'settings' ? 'settings' : undefined}
               className={`nav-item ${tab === item.id ? 'active' : ''}`}
               onClick={() => navigate(item.id)}
             >
@@ -114,6 +129,10 @@ const Shell: React.FC = () => {
 
         {/* Footer */}
         <div className="sidebar-footer">
+          <button className="btn btn-sm" onClick={startTour} style={{ justifyContent: 'flex-start' }}>
+            <Compass size={14} />
+            Take a Tour
+          </button>
           <button className="btn btn-sm" onClick={toggleTheme} style={{ justifyContent: 'flex-start' }}>
             {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
             {theme === 'light' ? 'Warm Espresso (Dark)' : 'Warm Linen (Light)'}
@@ -140,7 +159,7 @@ const Shell: React.FC = () => {
             </span>
           </div>
 
-          <button className="search-trigger" onClick={() => setSearchOpen(true)}>
+          <button className="search-trigger" data-tour="search" onClick={() => setSearchOpen(true)}>
             <Search size={15} />
             <span>Search space...</span>
             <span className="kbd">Ctrl K</span>
@@ -154,11 +173,12 @@ const Shell: React.FC = () => {
           {tab === 'memos' && <MemosView />}
           {tab === 'gallery' && <GalleryView />}
           {tab === 'shopping' && <ShoppingView />}
-          {tab === 'settings' && <SettingsView />}
+          {tab === 'settings' && <SettingsView onStartTour={startTour} />}
         </main>
       </div>
 
       <SearchModal open={searchOpen} onClose={() => setSearchOpen(false)} onNavigate={navigate} />
+      <ProductTour run={tourRun} onFinish={finishTour} />
     </div>
   );
 };

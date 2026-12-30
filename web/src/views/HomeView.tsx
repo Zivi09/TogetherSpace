@@ -114,7 +114,7 @@ export const HomeView: React.FC<{ onNavigate: (tab: NavTab) => void }> = ({ onNa
       )}
 
       {/* Summary Stats */}
-      <div className="grid-4">
+      <div className="grid-4" data-tour="dashboard">
         <button className="card" style={{ textAlign: 'left', border: '1px solid var(--border)' }} onClick={() => onNavigate('notes')}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'var(--text-secondary)', fontSize: 13 }}>
             <span>Notes</span>

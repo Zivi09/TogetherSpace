@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { Copy, LogOut, Moon, RefreshCw, Sun, UserPlus, Users } from 'lucide-react';
+import { Compass, Copy, LogOut, Moon, RefreshCw, Sun, UserPlus, Users } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { SpaceType } from '../types';
 
-export const SettingsView: React.FC = () => {
+export const SettingsView: React.FC<{ onStartTour?: () => void }> = ({ onStartTour }) => {
   const {
     theme,
     toggleTheme,
@@ -139,6 +139,21 @@ export const SettingsView: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Interactive Demo / Tour */}
+      {onStartTour && (
+        <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 18 }}>Interactive Guided Tour</h2>
+            <p style={{ margin: '2px 0 0', fontSize: 13.5, color: 'var(--text-secondary)' }}>
+              Walk through Spaces, Universal Search, and the All Spaces Dashboard.
+            </p>
+          </div>
+          <button className="btn btn-primary" onClick={onStartTour}>
+            <Compass size={15} /> Start Demo
+          </button>
         </div>
       )}
 
